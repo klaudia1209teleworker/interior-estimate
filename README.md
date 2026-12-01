@@ -1,36 +1,36 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 室內估價工期（interior-estimate）
 
-## Getting Started
+本機網頁 App：上傳平面圖 → 本機自動底稿 → 人工微調 → 面積（m²／坪）→ 施工／預算／收款／單一專案甘特。
 
-First, run the development server:
+資料存於瀏覽器 **IndexedDB**；**不**使用雲端辨識或雲端託管。
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## 本機路徑
+
+```text
+~/Projects/interior-estimate
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## 啟動
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+cd ~/Projects/interior-estimate
+npm install
+npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+瀏覽器開啟 [http://localhost:3000](http://localhost:3000)。
 
-## Learn More
+## 快速體驗
 
-To learn more about Next.js, take a look at the following resources:
+1. 首頁「新建專案」
+2. 右側上傳 `public/sample-floorplan.pdf`（或任意平面圖）
+3. PDF 可選頁 →「比例尺」量測 → 畫內牆／外牆／地板，或按「本機自動底稿」後人工確認
+4. 面積彙總於右側；施工／預算／收款／甘特為可寫入骨架
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## 規格
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+權威規格見 [`.cursor/product.md`](.cursor/product.md)、[`.cursor/mvp.md`](.cursor/mvp.md)、[`.cursor/architecture.md`](.cursor/architecture.md)。
 
-## Deploy on Vercel
+## 技術
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Next.js（App Router）+ TypeScript + Tailwind + Dexie + pdfjs-dist（本機 worker）。
