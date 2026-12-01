@@ -1,6 +1,6 @@
 /**
  * 本機啟發式自動底稿：對底圖像素做簡易邊緣／水平垂直線偵測。
- * 禁止呼叫雲端 Vision／辨識 API；結果僅供人工微調。
+ * 作為雲端 Vision 失敗或缺 key 時的回退；結果僅供人工微調。
  */
 import type { FloorPolygon, Point, WallSegment } from "./types";
 import { newId } from "./units";

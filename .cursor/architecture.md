@@ -10,7 +10,7 @@
 | UI | React 19 + Tailwind CSS 4 | 工具型繁中 UI |
 | 持久化 | Dexie（IndexedDB） | 全部本機；無後端 DB |
 | PDF | pdfjs-dist | 瀏覽器本機渲染頁面為 canvas／PNG |
-| 自動底稿 | 本機 Canvas ImageData 啟發式 | **禁止**雲端 Vision／辨識 API |
+| 自動導入 | 雲端 Vision（OpenAI GPT-4o／相容）＋本機啟發式回退 | API key 僅 `.env.local`；經 `POST /api/vision-draft` |
 | 託管 | 無（本機執行） | 可 push GitHub 備份；不 publish-app |
 
 ## 本機路徑與 Repo
@@ -22,10 +22,12 @@
 
 ```
 .cursor/           # 權威產品／MVP／架構規格
+.env.example       # OPENAI_API_KEY 範本（可提交）
+.env.local         # 本機金鑰（gitignore，勿提交）
 src/
-  app/             # App Router 頁面
+  app/             # App Router 頁面＋ api/vision-draft
   components/      # UI（含 DrawingMetaPanel、編輯器、施工等）
-  lib/             # 型別、DB、drawing-meta、面積、work、PDF、自動底稿
+  lib/             # 型別、DB、drawing-meta、面積、work、PDF、auto-draft、vision-draft
   hooks/           # 專案狀態 hook
 public/            # 靜態資源（含 sample-floorplan.pdf）
 ```
@@ -42,7 +44,7 @@ public/            # 靜態資源（含 sample-floorplan.pdf）
    - 紙面寬高（mm）× N → 實際寬高（m）  
    - 假設渲染影像對應整張紙；m/px = 寬向與高向換算之平均
 2. **手動兩點比例尺（覆寫）**：若 `floorPlan.scale` 存在且有效，面積換算**優先**採用；可清除以回到紙幅比例
-3. 未完成 `drawingMeta` 前：鎖住標註工具與自動底稿（僅可平移預覽）
+3. 未完成 `drawingMeta` 前：鎖住標註工具與自動導入（僅可平移預覽）
 
 施工／預算／甘特計算集中於 `src/lib/work.ts`。
 
@@ -52,13 +54,23 @@ public/            # 靜態資源（含 sample-floorplan.pdf）
 - 地板：多邊形面積（像素→公尺²）
 - 坪 = m² ÷ 3.305785
 
-## 自動底稿原則
+## 自動導入原則
 
-1. 僅在瀏覽器對目前底圖像素做邊緣／直線啟發式。
-2. 產出的牆段／地板為「草稿」狀態，須人工確認後才納入正式計算。
-3. 不得呼叫任何雲端辨識或上傳平面圖至外部服務。
+1. **觸發**：確認圖面基本資料後自動執行；工具列「Vision 導入」可重跑；「本機啟發式」可強制不上傳。
+2. **雲端 Vision**：瀏覽器將底圖縮成 JPEG data URL（最大邊約 1280），連同紙幅／比例 POST 至本機 `/api/vision-draft`；伺服端以 `OPENAI_API_KEY`（可選 `OPENAI_MODEL`／`OPENAI_BASE_URL`）呼叫 Chat Completions＋`json_schema` 結構化輸出（相對座標 0–1 牆段／地板多邊形／可讀尺寸），再換算為像素座標草稿。
+3. **回退**：缺 key、網路／上游錯誤、解析失敗 → 本機 Canvas ImageData 啟發式（`runLocalAutoDraft`），並以繁中提示說明原因。
+4. 產出的牆段／地板為「草稿」狀態，須人工確認後才納入正式計算。
+
+## 環境變數
+
+| 變數 | 必填 | 說明 |
+|------|------|------|
+| `OPENAI_API_KEY` | Vision 時必填 | 僅寫入 `.env.local` |
+| `OPENAI_MODEL` | 否 | 預設 `gpt-4o` |
+| `OPENAI_BASE_URL` | 否 | 預設 `https://api.openai.com/v1`；可接相容代理 |
 
 ## 安全／隱私
 
-- 平面圖與專案資料不離開使用者裝置（除使用者自行 git push 原始碼；樣本 PDF 僅作測試素材）。
-- 無帳號系統；無伺服器端儲存。
+- 專案資料與 IndexedDB 不離開本機。
+- Vision 導入時，**縮圖**會經本機 API 送至設定的 Vision 供應商；勿在未同意時使用。
+- API key 不上 git；無帳號系統；無雲端託管儲存。

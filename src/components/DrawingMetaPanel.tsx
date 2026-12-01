@@ -63,7 +63,8 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
 
       {!complete && (
         <p className="rounded border border-amber-800/50 bg-amber-950/40 px-2 py-1.5 text-[11px] text-amber-100">
-          請先設定紙幅與繪圖比例，系統會換算實際尺寸；完成後才可自動底稿與標註。手動比例尺可稍後校正。
+          請先設定紙幅與繪圖比例，系統會換算實際尺寸；確認後會自動嘗試 Vision
+          導入（可微調），亦可手動標註。手動比例尺可稍後校正。
         </p>
       )}
 
@@ -211,7 +212,7 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
         className="w-full rounded bg-teal-800 py-2 text-sm font-medium text-teal-50 hover:bg-teal-700 disabled:opacity-40"
         onClick={() => void confirm()}
       >
-        {complete ? "更新圖面基本資料" : "確認並開始標註"}
+        {complete ? "更新並重新 Vision 導入" : "確認並 Vision 導入"}
       </button>
       {message && <p className="text-[11px] text-teal-300/90">{message}</p>}
     </section>

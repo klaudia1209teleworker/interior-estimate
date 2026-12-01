@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AnnotationCanvas } from "@/components/AnnotationCanvas";
 import { AreaSummaryPanel } from "@/components/AreaSummaryPanel";
 import { BudgetPanel } from "@/components/BudgetPanel";
@@ -18,7 +18,12 @@ import {
   resolveScaleSource,
 } from "@/lib/drawing-meta";
 import { loadHtmlImage } from "@/lib/pdf";
-import type { EditorTool } from "@/lib/types";
+import type { DrawingMeta, EditorTool } from "@/lib/types";
+import {
+  imageSourceToJpegDataUrl,
+  requestVisionDraft,
+  VisionDraftError,
+} from "@/lib/vision-draft";
 
 const TOOLS: { id: EditorTool; label: string }[] = [
   { id: "pan", label: "平移" },
@@ -49,6 +54,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   const [tab, setTab] = useState<SideTab>("plan");
   const [autoMsg, setAutoMsg] = useState<string | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);
+  const autoBusyRef = useRef(false);
 
   const metaReady = isDrawingMetaComplete(floorPlan?.drawingMeta);
   const scaleSource = floorPlan ? resolveScaleSource(floorPlan) : "none";
@@ -90,10 +96,19 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     setTool(next);
   }
 
-  async function runAutoDraft() {
+  /**
+   * mode=vision：優先雲端 Vision，失敗／缺 key 回退本機啟發式
+   * mode=local：僅本機啟發式
+   * metaOverride：剛確認圖面資料時傳入，避免 state 尚未刷新
+   */
+  async function runAutoImport(
+    mode: "vision" | "local",
+    metaOverride?: DrawingMeta,
+  ) {
     if (!project) return;
-    if (!metaReady) {
-      setAutoMsg("請先完成圖面基本資料後再執行自動底稿");
+    const meta = metaOverride ?? floorPlan?.drawingMeta;
+    if (!isDrawingMetaComplete(meta)) {
+      setAutoMsg("請先完成圖面基本資料後再執行自動導入");
       setTab("plan");
       return;
     }
@@ -105,19 +120,62 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       setAutoMsg("標註資料尚未就緒");
       return;
     }
+    if (autoBusyRef.current) return;
+
     const wallHeightM = project.defaultWallHeightM;
     const width = floorPlan.pageWidth;
     const height = floorPlan.pageHeight;
     const currentAnn = annotation;
+
+    autoBusyRef.current = true;
     setAutoBusy(true);
-    setAutoMsg(null);
+    setAutoMsg(
+      mode === "vision"
+        ? "正在以雲端 Vision 辨識平面圖…"
+        : "正在執行本機啟發式底稿…",
+    );
+
     try {
       const img = await loadHtmlImage(pageImageUrl);
-      const result = await runLocalAutoDraft(img, {
-        wallHeightM,
-        sourceWidth: width,
-        sourceHeight: height,
-      });
+      let result;
+      let usedFallback = false;
+      let fallbackReason = "";
+
+      if (mode === "vision") {
+        try {
+          const thumb = await imageSourceToJpegDataUrl(img, width, height);
+          result = await requestVisionDraft({
+            imageDataUrl: thumb.dataUrl,
+            drawingMeta: meta,
+            imageWidth: width,
+            imageHeight: height,
+            wallHeightM,
+          });
+        } catch (e) {
+          usedFallback = true;
+          if (e instanceof VisionDraftError) {
+            fallbackReason =
+              e.code === "MISSING_API_KEY"
+                ? "尚未設定 OPENAI_API_KEY（.env.local），改用本機啟發式。"
+                : `${e.message}，改用本機啟發式。`;
+          } else {
+            fallbackReason = "雲端 Vision 失敗，改用本機啟發式。";
+          }
+          setAutoMsg(`${fallbackReason}執行中…`);
+          result = await runLocalAutoDraft(img, {
+            wallHeightM,
+            sourceWidth: width,
+            sourceHeight: height,
+          });
+        }
+      } else {
+        result = await runLocalAutoDraft(img, {
+          wallHeightM,
+          sourceWidth: width,
+          sourceHeight: height,
+        });
+      }
+
       await persistAnnotation({
         ...currentAnn,
         walls: [
@@ -130,10 +188,13 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
         ],
         updatedAt: Date.now(),
       });
-      setAutoMsg(result.note);
+      setAutoMsg(
+        usedFallback ? `${fallbackReason}${result.note}` : result.note,
+      );
     } catch (e) {
-      setAutoMsg(e instanceof Error ? e.message : "自動底稿失敗");
+      setAutoMsg(e instanceof Error ? e.message : "自動導入失敗");
     } finally {
+      autoBusyRef.current = false;
       setAutoBusy(false);
     }
   }
@@ -204,9 +265,19 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               type="button"
               disabled={autoBusy || !pageImageUrl || !canAnnotate}
               className="rounded border border-sky-700/70 bg-sky-950/50 px-2.5 py-1.5 text-xs text-sky-100 hover:bg-sky-900/60 disabled:opacity-40"
-              onClick={() => void runAutoDraft()}
+              title="優先雲端 Vision；缺 key 或失敗時回退本機啟發式"
+              onClick={() => void runAutoImport("vision")}
             >
-              {autoBusy ? "自動底稿…" : "本機自動底稿"}
+              {autoBusy ? "導入中…" : "Vision 導入"}
+            </button>
+            <button
+              type="button"
+              disabled={autoBusy || !pageImageUrl || !canAnnotate}
+              className="rounded border border-slate-600 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+              title="僅本機啟發式，不上傳圖面"
+              onClick={() => void runAutoImport("local")}
+            >
+              本機啟發式
             </button>
             <button
               type="button"
@@ -218,7 +289,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
           </div>
           {floorPlan?.pageImageBlob && !metaReady && (
             <p className="rounded border border-amber-800/50 bg-amber-950/40 px-2 py-1.5 text-xs text-amber-100">
-              已上傳底圖。請先於右側填寫並確認「圖面基本資料」（紙幅、繪圖比例），再進行自動底稿或標註。
+              已上傳底圖。請先於右側填寫並確認「圖面基本資料」（紙幅、繪圖比例），確認後會自動嘗試 Vision
+              導入，亦可手動標註。
             </p>
           )}
           {metaReady && floorPlan?.drawingMeta && (
@@ -302,7 +374,10 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                         ...floorPlan,
                         drawingMeta: meta,
                       });
-                      setAutoMsg("圖面基本資料已確認，可開始標註或自動底稿");
+                      setAutoMsg(
+                        "圖面基本資料已確認，正在嘗試雲端 Vision 導入…",
+                      );
+                      await runAutoImport("vision", meta);
                     }}
                   />
                 )}
