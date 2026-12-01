@@ -50,6 +50,11 @@ export interface WallSegment {
   points: Point[];
   /** 預設牆高（公尺），用於面積 = 長度 × 高 */
   heightM: number;
+  /**
+   * 手動確認／覆寫的實際長度（公尺）。
+   * 有值時面積以此為準；否則用紙幅比例或手動比例尺由像素推算。
+   */
+  lengthOverrideM?: number;
   draft?: boolean;
   label?: string;
 }
@@ -89,7 +94,32 @@ export interface FloorPlanRecord {
    * 若存在且有效，面積換算優先採用此值，而非 drawingMeta。
    */
   scale?: ScaleCalibration;
+  /**
+   * 標註座標系基準頁（1-based）。換頁只換底圖，標註座標綁此基準尺寸。
+   * 預設第 1 頁；可自選。
+   */
+  basePage?: number;
+  /** 標註座標系寬（px）；由基準頁鎖定，換頁不改 */
+  coordWidth?: number;
+  /** 標註座標系高（px） */
+  coordHeight?: number;
+  /** 與目前頁一併半透明疊加的其他頁碼（1-based，不含目前頁） */
+  overlayPages?: number[];
+  /**
+   * 各頁相對標註座標系的對齊（原點對齊為預設 offset0／scale1）。
+   * 使用者可平移縮放底圖後「鎖定對齊」。
+   */
+  pageAlignments?: PageAlignment[];
   updatedAt: number;
+}
+
+/** 單頁底圖相對標註座標系的對齊變換 */
+export interface PageAlignment {
+  page: number;
+  offsetX: number;
+  offsetY: number;
+  /** 相對 1:1 像素的縮放；預設 1 */
+  scale: number;
 }
 
 export interface AnnotationRecord {

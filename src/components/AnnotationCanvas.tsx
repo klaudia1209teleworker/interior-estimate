@@ -8,7 +8,13 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { distancePx } from "@/lib/area";
+import {
+  distancePx,
+  hitTestWall,
+  wallLengthM,
+  wallScaledLengthM,
+} from "@/lib/area";
+import type { PageAlignment } from "@/lib/types";
 import type {
   AnnotationRecord,
   EditorTool,
@@ -19,14 +25,37 @@ import type {
 } from "@/lib/types";
 import { newId } from "@/lib/units";
 
+export interface OverlayPageImage {
+  page: number;
+  url: string;
+  nativeWidth: number;
+  nativeHeight: number;
+  alignment: PageAlignment;
+}
+
 interface Props {
+  /** 目前頁底圖 URL */
   imageUrl: string | null;
+  /** 目前頁原始像素寬（對齊前） */
+  pageNativeWidth: number;
+  pageNativeHeight: number;
+  /** 標註座標系（基準頁）寬高 */
   imageWidth: number;
   imageHeight: number;
+  /** 目前頁對齊 */
+  pageAlignment: PageAlignment;
+  /** 半透明疊加頁（不含目前頁） */
+  overlayImages?: OverlayPageImage[];
+  /** 對齊微調模式：拖曳／縮放底圖，標註不動 */
+  alignMode?: boolean;
+  onAlignDraftChange?: (next: PageAlignment) => void;
   tool: EditorTool;
   annotation: AnnotationRecord;
   scale?: ScaleCalibration;
   wallHeightM: number;
+  metersPerPixel: number | null;
+  selectedWallId: string | null;
+  onSelectWall: (id: string | null) => void;
   onAnnotationChange: (next: AnnotationRecord) => void;
   onScaleChange: (scale: ScaleCalibration) => void;
   /** 縮放比例變更（0–1 起算的絕對 zoom，非百分比） */
@@ -81,12 +110,56 @@ function zoomAround(
   };
 }
 
+function midpoint(points: Point[]): Point | null {
+  if (points.length < 2) return null;
+  let total = 0;
+  const segLens: number[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const len = distancePx(points[i - 1], points[i]);
+    segLens.push(len);
+    total += len;
+  }
+  if (!(total > 0)) return points[0];
+  let remain = total / 2;
+  for (let i = 1; i < points.length; i++) {
+    const len = segLens[i - 1];
+    if (remain <= len) {
+      const t = len > 0 ? remain / len : 0;
+      const a = points[i - 1];
+      const b = points[i];
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    }
+    remain -= len;
+  }
+  return points[points.length - 1];
+}
+
+function drawAlignedImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  alignment: PageAlignment,
+  nativeWidth: number,
+  nativeHeight: number,
+  alpha: number,
+) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(alignment.offsetX, alignment.offsetY);
+  ctx.scale(alignment.scale, alignment.scale);
+  ctx.drawImage(img, 0, 0, nativeWidth, nativeHeight);
+  ctx.restore();
+}
+
 function paint(
   canvas: HTMLCanvasElement,
-  img: HTMLImageElement | null,
+  mainImg: HTMLImageElement | null,
+  overlayImgs: { img: HTMLImageElement; meta: OverlayPageImage }[],
   props: {
     imageWidth: number;
     imageHeight: number;
+    pageNativeWidth: number;
+    pageNativeHeight: number;
+    pageAlignment: PageAlignment;
     annotation: AnnotationRecord;
     scale?: ScaleCalibration;
     draftPoints: Point[];
@@ -94,6 +167,9 @@ function paint(
     scaleDraft: Point | null;
     tool: EditorTool;
     view: ViewState;
+    metersPerPixel: number | null;
+    selectedWallId: string | null;
+    alignMode: boolean;
   },
 ) {
   const ctx = canvas.getContext("2d");
@@ -123,20 +199,59 @@ function paint(
     ctx.stroke();
   }
 
-  const { view, imageWidth, imageHeight, annotation, scale, draftPoints, hover, scaleDraft, tool } =
-    props;
+  const {
+    view,
+    imageWidth,
+    imageHeight,
+    annotation,
+    scale,
+    draftPoints,
+    hover,
+    scaleDraft,
+    tool,
+    pageAlignment,
+    pageNativeWidth,
+    pageNativeHeight,
+    metersPerPixel,
+    selectedWallId,
+    alignMode,
+  } = props;
 
   ctx.save();
   ctx.translate(view.offsetX, view.offsetY);
   ctx.scale(view.zoom, view.zoom);
 
-  if (img) {
-    ctx.drawImage(img, 0, 0, imageWidth, imageHeight);
+  // 座標系邊框
+  ctx.strokeStyle = "rgba(15, 23, 42, 0.2)";
+  ctx.lineWidth = 1 / view.zoom;
+  ctx.strokeRect(0, 0, imageWidth, imageHeight);
+
+  // 疊加頁（較淡）
+  for (const { img, meta } of overlayImgs) {
+    drawAlignedImage(
+      ctx,
+      img,
+      meta.alignment,
+      meta.nativeWidth,
+      meta.nativeHeight,
+      0.35,
+    );
+  }
+
+  if (mainImg) {
+    drawAlignedImage(
+      ctx,
+      mainImg,
+      pageAlignment,
+      pageNativeWidth || mainImg.naturalWidth,
+      pageNativeHeight || mainImg.naturalHeight,
+      alignMode ? 0.85 : 1,
+    );
   } else {
     ctx.fillStyle = "#dbe3ea";
     ctx.fillRect(0, 0, imageWidth || 800, imageHeight || 600);
     ctx.fillStyle = "#475569";
-    ctx.font = "16px sans-serif";
+    ctx.font = `${16 / view.zoom}px sans-serif`;
     ctx.fillText("請先上傳平面圖", 24, 40);
   }
 
@@ -160,19 +275,23 @@ function paint(
 
   for (const wall of annotation.walls) {
     if (wall.points.length < 2) continue;
+    const selected = wall.id === selectedWallId;
     ctx.beginPath();
     wall.points.forEach((p, i) =>
       i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y),
     );
-    ctx.strokeStyle =
-      wall.kind === "exterior"
+    ctx.strokeStyle = selected
+      ? "#0f766e"
+      : wall.kind === "exterior"
         ? wall.draft
           ? "#c2410c"
           : "#ea580c"
         : wall.draft
           ? "#0369a1"
           : "#0284c7";
-    ctx.lineWidth = (wall.kind === "exterior" ? 3.5 : 2.5) / view.zoom;
+    ctx.lineWidth =
+      ((wall.kind === "exterior" ? 3.5 : 2.5) + (selected ? 1.5 : 0)) /
+      view.zoom;
     ctx.setLineDash(wall.draft ? [6 / view.zoom, 4 / view.zoom] : []);
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -180,9 +299,27 @@ function paint(
     ctx.setLineDash([]);
     for (const p of wall.points) {
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 3.5 / view.zoom, 0, Math.PI * 2);
-      ctx.fillStyle = "#fff";
+      ctx.arc(p.x, p.y, (selected ? 4.5 : 3.5) / view.zoom, 0, Math.PI * 2);
+      ctx.fillStyle = selected ? "#0f766e" : "#fff";
       ctx.fill();
+      if (selected) {
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 1 / view.zoom;
+        ctx.stroke();
+      }
+    }
+    const len = wallLengthM(wall, metersPerPixel);
+    const mid = midpoint(wall.points);
+    if (mid && len != null) {
+      const overridden =
+        wall.lengthOverrideM != null && wall.lengthOverrideM > 0;
+      const label = `${len.toFixed(2)} m${overridden ? " ✎" : ""}`;
+      ctx.font = `600 ${11 / view.zoom}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.fillStyle = selected ? "#0f766e" : "#0f172a";
+      ctx.strokeStyle = "rgba(255,255,255,0.9)";
+      ctx.lineWidth = 3 / view.zoom;
+      ctx.strokeText(label, mid.x + 6 / view.zoom, mid.y - 6 / view.zoom);
+      ctx.fillText(label, mid.x + 6 / view.zoom, mid.y - 6 / view.zoom);
     }
   }
 
@@ -190,10 +327,10 @@ function paint(
     ctx.beginPath();
     ctx.moveTo(scale.p1.x, scale.p1.y);
     ctx.lineTo(scale.p2.x, scale.p2.y);
-    ctx.strokeStyle = "#eab308";
+    ctx.strokeStyle = "#ca8a04";
     ctx.lineWidth = 2.5 / view.zoom;
     ctx.stroke();
-    ctx.fillStyle = "#eab308";
+    ctx.fillStyle = "#a16207";
     ctx.font = `${12 / view.zoom}px sans-serif`;
     ctx.fillText(
       `${scale.realMeters} m`,
@@ -203,7 +340,7 @@ function paint(
   }
 
   const live = [...draftPoints];
-  if (hover && live.length > 0 && tool !== "pan" && tool !== "select") {
+  if (hover && live.length > 0 && tool !== "pan" && tool !== "select" && !alignMode) {
     live.push(hover);
   }
   if (live.length > 0) {
@@ -216,13 +353,28 @@ function paint(
     ctx.setLineDash([4 / view.zoom, 4 / view.zoom]);
     ctx.stroke();
     ctx.setLineDash([]);
+    if (metersPerPixel != null && live.length >= 2) {
+      const px = live.reduce(
+        (sum, p, i) => (i === 0 ? 0 : sum + distancePx(live[i - 1], p)),
+        0,
+      );
+      const approx = px * metersPerPixel;
+      const tip = live[live.length - 1];
+      ctx.font = `600 ${11 / view.zoom}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.fillStyle = "#0f172a";
+      ctx.fillText(
+        `≈ ${approx.toFixed(2)} m`,
+        tip.x + 8 / view.zoom,
+        tip.y - 8 / view.zoom,
+      );
+    }
   }
 
   if (scaleDraft && hover && tool === "scale") {
     ctx.beginPath();
     ctx.moveTo(scaleDraft.x, scaleDraft.y);
     ctx.lineTo(hover.x, hover.y);
-    ctx.strokeStyle = "#facc15";
+    ctx.strokeStyle = "#ca8a04";
     ctx.lineWidth = 2 / view.zoom;
     ctx.stroke();
   }
@@ -230,16 +382,39 @@ function paint(
   ctx.restore();
 }
 
+function promptLengthOverride(scaledM: number | null): number | undefined {
+  const def =
+    scaledM != null && scaledM > 0 ? scaledM.toFixed(2) : "";
+  const raw = window.prompt(
+    "此牆段實際長度（公尺）？\n確定＝覆寫；留空＝使用比例推算；取消＝不覆寫",
+    def,
+  );
+  if (raw == null) return undefined;
+  if (raw.trim() === "") return undefined;
+  const n = Number(raw);
+  if (Number.isFinite(n) && n > 0) return n;
+  return undefined;
+}
+
 export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
   function AnnotationCanvas(
     {
       imageUrl,
+      pageNativeWidth,
+      pageNativeHeight,
       imageWidth,
       imageHeight,
+      pageAlignment,
+      overlayImages = [],
+      alignMode = false,
+      onAlignDraftChange,
       tool,
       annotation,
       scale,
       wallHeightM,
+      metersPerPixel,
+      selectedWallId,
+      onSelectWall,
       onAnnotationChange,
       onScaleChange,
       onZoomChange,
@@ -248,12 +423,14 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
   ) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const imgRef = useRef<HTMLImageElement | null>(null);
+    const overlayRefs = useRef<Map<string, HTMLImageElement>>(new Map());
     const fitViewRef = useRef<ViewState>({
       offsetX: 40,
       offsetY: 40,
       zoom: 0.6,
     });
     const [imgVersion, setImgVersion] = useState(0);
+    const [overlayVersion, setOverlayVersion] = useState(0);
     const [view, setView] = useState<ViewState>({
       offsetX: 40,
       offsetY: 40,
@@ -263,6 +440,12 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     const [scaleDraft, setScaleDraft] = useState<Point | null>(null);
     const [panning, setPanning] = useState(false);
     const panStart = useRef<{
+      x: number;
+      y: number;
+      ox: number;
+      oy: number;
+    } | null>(null);
+    const alignDrag = useRef<{
       x: number;
       y: number;
       ox: number;
@@ -296,7 +479,6 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       let cancelled = false;
       if (!imageUrl) {
         imgRef.current = null;
-        // 下一幀標記重繪，避免在 effect 同步 setState
         queueMicrotask(() => {
           if (!cancelled) setImgVersion((v) => v + 1);
         });
@@ -329,15 +511,65 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       return () => {
         cancelled = true;
       };
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- 僅在底圖變更時重設適配視圖
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- 僅在底圖／座標系變更時重設適配視圖
     }, [imageUrl, imageWidth, imageHeight]);
+
+    useEffect(() => {
+      let cancelled = false;
+      const nextMap = new Map<string, HTMLImageElement>();
+      let pending = overlayImages.length;
+      if (pending === 0) {
+        overlayRefs.current = nextMap;
+        queueMicrotask(() => {
+          if (!cancelled) setOverlayVersion((v) => v + 1);
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
+      for (const meta of overlayImages) {
+        const img = new Image();
+        img.onload = () => {
+          if (cancelled) return;
+          nextMap.set(meta.url, img);
+          pending -= 1;
+          if (pending <= 0) {
+            overlayRefs.current = nextMap;
+            setOverlayVersion((v) => v + 1);
+          }
+        };
+        img.onerror = () => {
+          if (cancelled) return;
+          pending -= 1;
+          if (pending <= 0) {
+            overlayRefs.current = nextMap;
+            setOverlayVersion((v) => v + 1);
+          }
+        };
+        img.src = meta.url;
+      }
+      return () => {
+        cancelled = true;
+      };
+    }, [overlayImages]);
 
     useEffect(() => {
       const canvas = canvasRef.current;
       if (!canvas) return;
-      paint(canvas, imgRef.current, {
+      const overlays = overlayImages
+        .map((meta) => {
+          const img = overlayRefs.current.get(meta.url);
+          return img ? { img, meta } : null;
+        })
+        .filter((x): x is { img: HTMLImageElement; meta: OverlayPageImage } =>
+          Boolean(x),
+        );
+      paint(canvas, imgRef.current, overlays, {
         imageWidth,
         imageHeight,
+        pageNativeWidth,
+        pageNativeHeight,
+        pageAlignment,
         annotation,
         scale,
         draftPoints,
@@ -345,16 +577,27 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         scaleDraft,
         tool,
         view,
+        metersPerPixel,
+        selectedWallId,
+        alignMode,
       });
     }, [
+      alignMode,
       annotation,
       draftPoints,
       hover,
       imageHeight,
       imageWidth,
       imgVersion,
+      metersPerPixel,
+      overlayImages,
+      overlayVersion,
+      pageAlignment,
+      pageNativeHeight,
+      pageNativeWidth,
       scale,
       scaleDraft,
+      selectedWallId,
       tool,
       view,
     ]);
@@ -363,9 +606,21 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       const onResize = () => {
         const canvas = canvasRef.current;
         if (!canvas) return;
-        paint(canvas, imgRef.current, {
+        const overlays = overlayImages
+          .map((meta) => {
+            const img = overlayRefs.current.get(meta.url);
+            return img ? { img, meta } : null;
+          })
+          .filter(
+            (x): x is { img: HTMLImageElement; meta: OverlayPageImage } =>
+              Boolean(x),
+          );
+        paint(canvas, imgRef.current, overlays, {
           imageWidth,
           imageHeight,
+          pageNativeWidth,
+          pageNativeHeight,
+          pageAlignment,
           annotation,
           scale,
           draftPoints,
@@ -373,47 +628,71 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           scaleDraft,
           tool,
           view,
+          metersPerPixel,
+          selectedWallId,
+          alignMode,
         });
       };
       window.addEventListener("resize", onResize);
       return () => window.removeEventListener("resize", onResize);
     }, [
+      alignMode,
       annotation,
       draftPoints,
       hover,
       imageHeight,
       imageWidth,
+      metersPerPixel,
+      overlayImages,
+      pageAlignment,
+      pageNativeHeight,
+      pageNativeWidth,
       scale,
       scaleDraft,
+      selectedWallId,
       tool,
       view,
     ]);
 
-    // 停用滾輪／觸控板縮放（僅擋事件，不改 zoom，避免飄移）
+    // 停用滾輪／觸控板縮放視圖；對齊模式改為縮放底圖對齊
     useEffect(() => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const onWheel = (e: WheelEvent) => {
         e.preventDefault();
+        if (!alignMode || !onAlignDraftChange) return;
+        const factor = e.deltaY > 0 ? 1 / 1.08 : 1.08;
+        const nextScale = Math.min(
+          4,
+          Math.max(0.2, pageAlignment.scale * factor),
+        );
+        onAlignDraftChange({ ...pageAlignment, scale: nextScale });
       };
       canvas.addEventListener("wheel", onWheel, { passive: false });
       return () => canvas.removeEventListener("wheel", onWheel);
-    }, []);
+    }, [alignMode, onAlignDraftChange, pageAlignment]);
 
     function commitWall(points: Point[], kind: "interior" | "exterior") {
       if (points.length < 2) return;
-      const wall: WallSegment = {
+      const draftWall: WallSegment = {
         id: newId(),
         kind,
         points,
         heightM: wallHeightM,
         draft: false,
       };
+      const scaled = wallScaledLengthM(draftWall, metersPerPixel);
+      const override = promptLengthOverride(scaled);
+      const wall: WallSegment = {
+        ...draftWall,
+        lengthOverrideM: override,
+      };
       onAnnotationChange({
         ...annotation,
         walls: [...annotation.walls, wall],
         updatedAt: Date.now(),
       });
+      onSelectWall(wall.id);
     }
 
     function commitFloor(points: Point[]) {
@@ -448,20 +727,54 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         if (ev.key === "Escape") {
           setDraftPoints([]);
           setScaleDraft(null);
+          if (!alignMode) onSelectWall(null);
         }
-        if (ev.key === "Enter") {
+        if (ev.key === "Enter" && !alignMode) {
           finishDraft(draftPoints, tool);
+        }
+        if (
+          (ev.key === "Backspace" || ev.key === "Delete") &&
+          selectedWallId &&
+          !alignMode &&
+          tool === "select"
+        ) {
+          onAnnotationChange({
+            ...annotation,
+            walls: annotation.walls.filter((w) => w.id !== selectedWallId),
+            updatedAt: Date.now(),
+          });
+          onSelectWall(null);
         }
       };
       window.addEventListener("keydown", onKey);
       return () => window.removeEventListener("keydown", onKey);
       // eslint-disable-next-line react-hooks/exhaustive-deps -- 綁定最新 draft／tool
-    }, [annotation, draftPoints, tool, wallHeightM, onAnnotationChange]);
+    }, [
+      alignMode,
+      annotation,
+      draftPoints,
+      onAnnotationChange,
+      onSelectWall,
+      selectedWallId,
+      tool,
+      wallHeightM,
+      metersPerPixel,
+    ]);
 
     const onPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       canvas.setPointerCapture(e.pointerId);
+
+      if (alignMode && onAlignDraftChange) {
+        alignDrag.current = {
+          x: e.clientX,
+          y: e.clientY,
+          ox: pageAlignment.offsetX,
+          oy: pageAlignment.offsetY,
+        };
+        return;
+      }
 
       if (tool === "pan" || e.button === 1 || e.altKey) {
         setPanning(true);
@@ -475,6 +788,12 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       }
 
       const pt = canvasToImage(e.clientX, e.clientY, canvas, view);
+
+      if (tool === "select") {
+        const hit = hitTestWall(annotation.walls, pt, 8 / view.zoom);
+        onSelectWall(hit ? hit.id : null);
+        return;
+      }
 
       if (tool === "scale") {
         if (!scaleDraft) {
@@ -500,9 +819,21 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     const onPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
+
+      if (alignMode && alignDrag.current && onAlignDraftChange) {
+        const start = alignDrag.current;
+        const dx = (e.clientX - start.x) / view.zoom;
+        const dy = (e.clientY - start.y) / view.zoom;
+        onAlignDraftChange({
+          ...pageAlignment,
+          offsetX: start.ox + dx,
+          offsetY: start.oy + dy,
+        });
+        return;
+      }
+
       const start = panStart.current;
       if (panning && start) {
-        // 先快取 start，避免 setView updater 延遲執行時 panStart 已被 pointerup 清空
         const dx = e.clientX - start.x;
         const dy = e.clientY - start.y;
         const { ox, oy } = start;
@@ -519,6 +850,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     const onPointerUp = () => {
       setPanning(false);
       panStart.current = null;
+      alignDrag.current = null;
     };
 
     return (
@@ -527,8 +859,9 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           ref={canvasRef}
           className="h-full w-full touch-none"
           style={{
-            cursor:
-              tool === "pan" || panning
+            cursor: alignMode
+              ? "move"
+              : tool === "pan" || panning
                 ? "grab"
                 : tool === "select"
                   ? "default"
@@ -537,10 +870,14 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onDoubleClick={() => finishDraft()}
+          onDoubleClick={() => {
+            if (!alignMode) finishDraft();
+          }}
         />
         <div className="pointer-events-none absolute bottom-3 left-3 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-900 shadow-sm">
-          請用工具列 ＋／－ 縮放 · Alt／中鍵平移 · Enter／雙擊完成 · Esc 取消
+          {alignMode
+            ? "對齊模式：拖曳平移底圖 · 滾輪縮放底圖 · 完成後請按「鎖定對齊」"
+            : "請用工具列 ＋／－ 縮放 · Alt／中鍵平移 · Enter／雙擊完成 · Esc 取消"}
         </div>
       </div>
     );

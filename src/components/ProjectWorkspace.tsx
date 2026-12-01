@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AnnotationCanvas,
   type AnnotationCanvasHandle,
+  type OverlayPageImage,
 } from "@/components/AnnotationCanvas";
 import { ApiKeySettings } from "@/components/ApiKeySettings";
 import { AreaSummaryPanel } from "@/components/AreaSummaryPanel";
@@ -12,17 +13,26 @@ import { BudgetPanel } from "@/components/BudgetPanel";
 import { ConstructionPanel } from "@/components/ConstructionPanel";
 import { DrawingMetaPanel } from "@/components/DrawingMetaPanel";
 import { GanttPanel } from "@/components/GanttPanel";
+import { PageLayersPanel } from "@/components/PageLayersPanel";
 import { PaymentPanel } from "@/components/PaymentPanel";
 import { UploadPanel } from "@/components/UploadPanel";
+import { WallListPanel } from "@/components/WallListPanel";
 import { useProjectWorkspace } from "@/hooks/useProjectWorkspace";
+import { resolveMetersPerPixel } from "@/lib/area";
 import { runLocalAutoDraft } from "@/lib/auto-draft";
 import {
   describeDrawingMeta,
   isDrawingMetaComplete,
   resolveScaleSource,
 } from "@/lib/drawing-meta";
+import {
+  getPageAlignment,
+  resolveBasePage,
+  resolveCoordSize,
+} from "@/lib/page-align";
+import { PageImageCache } from "@/lib/page-images";
 import { loadHtmlImage } from "@/lib/pdf";
-import type { DrawingMeta, EditorTool } from "@/lib/types";
+import type { DrawingMeta, EditorTool, PageAlignment } from "@/lib/types";
 import {
   imageSourceToJpegDataUrl,
   requestVisionDraft,
@@ -31,6 +41,7 @@ import {
 
 const TOOLS: { id: EditorTool; label: string }[] = [
   { id: "pan", label: "平移" },
+  { id: "select", label: "選取" },
   { id: "scale", label: "比例尺" },
   { id: "exteriorWall", label: "外牆" },
   { id: "interiorWall", label: "內牆" },
@@ -40,7 +51,8 @@ const TOOLS: { id: EditorTool; label: string }[] = [
 /** 工具列次要／outline 鈕：白底深字高對比 */
 const TOOLBAR_BTN =
   "rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40";
-const TOOLBAR_BTN_ACTIVE = "rounded border border-teal-700 bg-teal-700 px-2.5 py-1.5 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-40";
+const TOOLBAR_BTN_ACTIVE =
+  "rounded border border-teal-700 bg-teal-700 px-2.5 py-1.5 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-40";
 const TOOLBAR_BTN_ACCENT =
   "rounded border border-sky-500 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-950 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-40";
 
@@ -66,12 +78,20 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   const [autoMsg, setAutoMsg] = useState<string | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);
   const [zoomPct, setZoomPct] = useState(100);
+  const [selectedWallId, setSelectedWallId] = useState<string | null>(null);
+  const [alignMode, setAlignMode] = useState(false);
+  const [alignDraft, setAlignDraft] = useState<PageAlignment | null>(null);
+  const [overlayImages, setOverlayImages] = useState<OverlayPageImage[]>([]);
+  const [pageBusy, setPageBusy] = useState(false);
   const autoBusyRef = useRef(false);
   const canvasRef = useRef<AnnotationCanvasHandle>(null);
+  const pageCacheRef = useRef(new PageImageCache());
 
   const metaReady = isDrawingMetaComplete(floorPlan?.drawingMeta);
   const scaleSource = floorPlan ? resolveScaleSource(floorPlan) : "none";
   const canAnnotate = Boolean(floorPlan?.pageImageBlob) && metaReady;
+  const metersPerPixel = floorPlan ? resolveMetersPerPixel(floorPlan) : null;
+  const coord = floorPlan ? resolveCoordSize(floorPlan) : null;
 
   const draftCount = useMemo(() => {
     if (!annotation) return 0;
@@ -80,6 +100,149 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       annotation.floors.filter((f) => f.draft).length
     );
   }, [annotation]);
+
+  const activeAlignment: PageAlignment = useMemo(() => {
+    if (!floorPlan) return { page: 1, offsetX: 0, offsetY: 0, scale: 1 };
+    if (alignMode && alignDraft) return alignDraft;
+    return getPageAlignment(floorPlan, floorPlan.page);
+  }, [alignDraft, alignMode, floorPlan]);
+
+  // 上傳／換檔時重建快取
+  useEffect(() => {
+    const cache = pageCacheRef.current;
+    return () => cache.clear();
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!floorPlan?.pageImageBlob) return;
+    const cache = pageCacheRef.current;
+    if (floorPlan.mimeType !== "application/pdf") {
+      cache.putImage(
+        floorPlan.pageImageBlob,
+        floorPlan.pageWidth ?? 0,
+        floorPlan.pageHeight ?? 0,
+      );
+      return;
+    }
+    cache.seed(
+      floorPlan.page,
+      floorPlan.pageImageBlob,
+      floorPlan.pageWidth ?? 0,
+      floorPlan.pageHeight ?? 0,
+    );
+    // 背景備妥 PDF buffer，供換頁／疊加
+    void floorPlan.blob.arrayBuffer().then((buf) => {
+      cache.setPdfBuffer(buf);
+    });
+  }, [floorPlan]);
+
+  // 載入疊加頁影像
+  useEffect(() => {
+    let cancelled = false;
+    async function loadOverlays() {
+      if (!floorPlan || floorPlan.mimeType !== "application/pdf") {
+        setOverlayImages([]);
+        return;
+      }
+      const pages = (floorPlan.overlayPages ?? []).filter(
+        (p) => p !== floorPlan.page,
+      );
+      if (pages.length === 0) {
+        setOverlayImages([]);
+        return;
+      }
+      try {
+        const cache = pageCacheRef.current;
+        const items: OverlayPageImage[] = [];
+        for (const page of pages) {
+          const rendered = await cache.ensure(page, floorPlan.blob);
+          if (cancelled) return;
+          items.push({
+            page,
+            url: rendered.url,
+            nativeWidth: rendered.width,
+            nativeHeight: rendered.height,
+            alignment: getPageAlignment(floorPlan, page),
+          });
+        }
+        if (!cancelled) setOverlayImages(items);
+      } catch {
+        if (!cancelled) setOverlayImages([]);
+      }
+    }
+    void loadOverlays();
+    return () => {
+      cancelled = true;
+    };
+  }, [floorPlan]);
+
+  // 基準頁變更時，鎖定座標系為該頁尺寸
+  async function ensureBaseCoord(nextPlan: typeof floorPlan, basePage: number) {
+    if (!nextPlan || nextPlan.mimeType !== "application/pdf") return nextPlan;
+    try {
+      const rendered = await pageCacheRef.current.ensure(
+        basePage,
+        nextPlan.blob,
+      );
+      return {
+        ...nextPlan,
+        basePage,
+        coordWidth: rendered.width,
+        coordHeight: rendered.height,
+      };
+    } catch {
+      return { ...nextPlan, basePage };
+    }
+  }
+
+  async function changePage(page: number) {
+    if (!floorPlan || floorPlan.mimeType !== "application/pdf") return;
+    if (page < 1 || page > floorPlan.pageCount) return;
+    setPageBusy(true);
+    setAlignMode(false);
+    setAlignDraft(null);
+    try {
+      const rendered = await pageCacheRef.current.ensure(page, floorPlan.blob);
+      const basePage = resolveBasePage(floorPlan);
+      let next = {
+        ...floorPlan,
+        page,
+        pageImageBlob: rendered.blob,
+        pageWidth: rendered.width,
+        pageHeight: rendered.height,
+        basePage,
+        coordWidth: floorPlan.coordWidth,
+        coordHeight: floorPlan.coordHeight,
+        overlayPages: (floorPlan.overlayPages ?? []).filter((p) => p !== page),
+      };
+      // 若尚無座標系，以基準頁鎖定
+      if (!next.coordWidth || !next.coordHeight) {
+        const base = await pageCacheRef.current.ensure(basePage, floorPlan.blob);
+        next = {
+          ...next,
+          coordWidth: base.width,
+          coordHeight: base.height,
+        };
+      }
+      await persistFloorPlan(next);
+      setAutoMsg(`已切換至第 ${page} 頁（標註保留於基準座標系）`);
+    } catch (e) {
+      setAutoMsg(e instanceof Error ? e.message : "換頁失敗");
+    } finally {
+      setPageBusy(false);
+    }
+  }
+
+  async function saveFloorPlanWithLayers(next: NonNullable<typeof floorPlan>) {
+    // 若基準頁變更，更新座標系
+    const prevBase = floorPlan ? resolveBasePage(floorPlan) : 1;
+    const nextBase = resolveBasePage(next);
+    let plan = next;
+    if (nextBase !== prevBase || !next.coordWidth || !next.coordHeight) {
+      plan = (await ensureBaseCoord(next, nextBase)) ?? next;
+    }
+    await persistFloorPlan(plan);
+  }
 
   if (loading) {
     return (
@@ -106,6 +269,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       setTab("plan");
       return;
     }
+    if (alignMode) setAlignMode(false);
     setTool(next);
   }
 
@@ -125,7 +289,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       setTab("plan");
       return;
     }
-    if (!pageImageUrl || !floorPlan?.pageWidth || !floorPlan.pageHeight) {
+    const size = floorPlan ? resolveCoordSize(floorPlan) : null;
+    if (!pageImageUrl || !size) {
       setAutoMsg("請先上傳並顯示底圖");
       return;
     }
@@ -136,8 +301,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     if (autoBusyRef.current) return;
 
     const wallHeightM = project.defaultWallHeightM;
-    const width = floorPlan.pageWidth;
-    const height = floorPlan.pageHeight;
+    const width = size.width;
+    const height = size.height;
     const currentAnn = annotation;
 
     autoBusyRef.current = true;
@@ -262,10 +427,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 <button
                   key={t.id}
                   type="button"
-                  disabled={locked}
-                  title={
-                    locked ? "請先完成圖面基本資料" : undefined
-                  }
+                  disabled={locked || pageBusy}
+                  title={locked ? "請先完成圖面基本資料" : undefined}
                   className={
                     tool === t.id ? TOOLBAR_BTN_ACTIVE : TOOLBAR_BTN
                   }
@@ -351,6 +514,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             <p className="rounded border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-900">
               圖面：{describeDrawingMeta(floorPlan.drawingMeta)}
               {scaleSource === "manual" ? " · 目前以手動比例尺覆寫" : ""}
+              {floorPlan.mimeType === "application/pdf"
+                ? ` · 底圖第 ${floorPlan.page} 頁 · 基準第 ${resolveBasePage(floorPlan)} 頁`
+                : ""}
             </p>
           )}
           {autoMsg && (
@@ -363,12 +529,27 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               <AnnotationCanvas
                 ref={canvasRef}
                 imageUrl={pageImageUrl}
-                imageWidth={floorPlan?.pageWidth ?? 800}
-                imageHeight={floorPlan?.pageHeight ?? 600}
-                tool={canAnnotate ? tool : "pan"}
+                pageNativeWidth={floorPlan?.pageWidth ?? 800}
+                pageNativeHeight={floorPlan?.pageHeight ?? 600}
+                imageWidth={coord?.width ?? floorPlan?.pageWidth ?? 800}
+                imageHeight={coord?.height ?? floorPlan?.pageHeight ?? 600}
+                pageAlignment={activeAlignment}
+                overlayImages={overlayImages}
+                alignMode={alignMode}
+                onAlignDraftChange={(next) => setAlignDraft(next)}
+                tool={canAnnotate && !alignMode ? tool : "pan"}
                 annotation={annotation}
                 scale={floorPlan?.scale}
                 wallHeightM={project.defaultWallHeightM}
+                metersPerPixel={metersPerPixel}
+                selectedWallId={selectedWallId}
+                onSelectWall={(id) => {
+                  setSelectedWallId(id);
+                  if (id) {
+                    setTool("select");
+                    setTab("plan");
+                  }
+                }}
                 onZoomChange={(z) =>
                   setZoomPct(Math.max(1, Math.round(z * 100)))
                 }
@@ -421,13 +602,25 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                   projectId={projectId}
                   floorPlan={floorPlan}
                   onSaved={async (plan) => {
+                    pageCacheRef.current.clear();
                     await persistFloorPlan(plan);
                     await reload();
                   }}
                 />
+                {floorPlan && (
+                  <PageLayersPanel
+                    floorPlan={floorPlan}
+                    alignMode={alignMode}
+                    alignDraft={alignDraft}
+                    onAlignModeChange={setAlignMode}
+                    onAlignDraftChange={setAlignDraft}
+                    onSave={(next) => void saveFloorPlanWithLayers(next)}
+                    onChangePage={(page) => void changePage(page)}
+                  />
+                )}
                 {floorPlan?.pageImageBlob && (
                   <DrawingMetaPanel
-                    key={`${floorPlan.id}-${floorPlan.page}-${floorPlan.drawingMeta?.confirmedAt ?? "new"}`}
+                    key={`${floorPlan.id}-${floorPlan.drawingMeta?.confirmedAt ?? "new"}`}
                     floorPlan={floorPlan}
                     onSave={async (meta) => {
                       await persistFloorPlan({
@@ -441,6 +634,23 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                     }}
                   />
                 )}
+                <WallListPanel
+                  annotation={annotation}
+                  metersPerPixel={metersPerPixel}
+                  selectedWallId={selectedWallId}
+                  onSelectWall={(id) => {
+                    setSelectedWallId(id);
+                    if (id) setTool("select");
+                  }}
+                  onWallsChange={(walls) => {
+                    if (!annotation || !canAnnotate) return;
+                    void persistAnnotation({
+                      ...annotation,
+                      walls,
+                      updatedAt: Date.now(),
+                    });
+                  }}
+                />
                 <AreaSummaryPanel
                   summary={areaSummary}
                   scaleSource={scaleSource}

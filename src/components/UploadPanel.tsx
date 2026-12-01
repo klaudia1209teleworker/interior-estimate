@@ -6,6 +6,7 @@ import {
   loadPdfDocument,
   renderPdfPageToBlob,
 } from "@/lib/pdf";
+import { resolveBasePage } from "@/lib/page-align";
 import { emptyAnnotation, saveAnnotation } from "@/lib/db";
 import type { FloorPlanRecord } from "@/lib/types";
 import { newId } from "@/lib/units";
@@ -22,12 +23,6 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
   const [pdfPages, setPdfPages] = useState<number | null>(
     floorPlan?.mimeType === "application/pdf" ? floorPlan.pageCount : null,
   );
-  const [pendingPdf, setPendingPdf] = useState<{
-    blob: Blob;
-    fileName: string;
-    pageCount: number;
-    buffer: ArrayBuffer;
-  } | null>(null);
 
   async function handleFile(file: File) {
     setBusy(true);
@@ -41,35 +36,35 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
         const buffer = await file.arrayBuffer();
         const { pdf, pageCount } = await loadPdfDocument(buffer);
         setPdfPages(pageCount);
-        setPendingPdf({
-          blob: file,
-          fileName: file.name,
-          pageCount,
-          buffer,
-        });
-        // 預設渲染第 1 頁
-        const rendered = await renderPdfPageToBlob(pdf, 1);
+        const basePage = 1;
+        const rendered = await renderPdfPageToBlob(pdf, basePage);
         const plan: FloorPlanRecord = {
           id: floorPlan?.id ?? newId(),
           projectId,
           mimeType: "application/pdf",
           fileName: file.name,
           blob: file,
-          page: 1,
+          page: basePage,
           pageCount,
           pageImageBlob: rendered.blob,
           pageWidth: rendered.width,
           pageHeight: rendered.height,
           drawingMeta: floorPlan?.drawingMeta,
           scale: floorPlan?.scale,
+          basePage,
+          coordWidth: rendered.width,
+          coordHeight: rendered.height,
+          overlayPages: [],
+          pageAlignments: floorPlan?.pageAlignments,
           updatedAt: Date.now(),
         };
         await onSaved(plan);
-        const existing = floorPlan
-          ? null
-          : emptyAnnotation(projectId, plan.id);
-        if (existing) await saveAnnotation(existing);
-        setMessage(`已載入 PDF（共 ${pageCount} 頁），目前第 1 頁`);
+        if (!floorPlan) {
+          await saveAnnotation(emptyAnnotation(projectId, plan.id));
+        }
+        setMessage(
+          `已載入 PDF（共 ${pageCount} 頁）。標註座標系＝第 ${basePage} 頁；換頁共用標註。`,
+        );
       } else {
         const size = await imageFileToSize(file);
         const plan: FloorPlanRecord = {
@@ -85,9 +80,13 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
           pageHeight: size.height,
           drawingMeta: floorPlan?.drawingMeta,
           scale: floorPlan?.scale,
+          basePage: 1,
+          coordWidth: size.width,
+          coordHeight: size.height,
+          overlayPages: [],
+          pageAlignments: undefined,
           updatedAt: Date.now(),
         };
-        setPendingPdf(null);
         setPdfPages(null);
         await onSaved(plan);
         if (!floorPlan) {
@@ -97,39 +96,6 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
       }
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "上傳失敗");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function selectPage(page: number) {
-    if (!floorPlan && !pendingPdf) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      const srcBlob = pendingPdf?.blob ?? floorPlan!.blob;
-      const buffer = pendingPdf?.buffer ?? (await srcBlob.arrayBuffer());
-      const { pdf, pageCount } = await loadPdfDocument(buffer);
-      const rendered = await renderPdfPageToBlob(pdf, page);
-      const plan: FloorPlanRecord = {
-        id: floorPlan?.id ?? newId(),
-        projectId,
-        mimeType: "application/pdf",
-        fileName: pendingPdf?.fileName ?? floorPlan!.fileName,
-        blob: srcBlob,
-        page,
-        pageCount,
-        pageImageBlob: rendered.blob,
-        pageWidth: rendered.width,
-        pageHeight: rendered.height,
-        drawingMeta: floorPlan?.drawingMeta,
-        scale: floorPlan?.scale,
-        updatedAt: Date.now(),
-      };
-      await onSaved(plan);
-      setMessage(`已切換至第 ${page} 頁`);
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : "選頁失敗");
     } finally {
       setBusy(false);
     }
@@ -159,44 +125,16 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
 
       {(pdfPages || floorPlan?.pageCount) &&
         (pdfPages ?? floorPlan?.pageCount ?? 0) > 1 && (
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-slate-600">頁碼</span>
-            <input
-              type="number"
-              min={1}
-              max={pdfPages ?? floorPlan?.pageCount ?? 1}
-              defaultValue={floorPlan?.page ?? 1}
-              className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
-              onBlur={(e) => {
-                const n = Number(e.target.value);
-                if (Number.isFinite(n)) void selectPage(n);
-              }}
-            />
-            <span className="text-xs text-slate-500">
-              / {pdfPages ?? floorPlan?.pageCount}
-            </span>
-            <button
-              type="button"
-              className="rounded bg-teal-800/80 px-2 py-1 text-xs text-teal-50 hover:bg-teal-700"
-              disabled={busy}
-              onClick={() => {
-                const input = document.querySelector<HTMLInputElement>(
-                  'input[type="number"]',
-                );
-                const n = Number(input?.value ?? floorPlan?.page ?? 1);
-                void selectPage(n);
-              }}
-            >
-              套用頁面
-            </button>
-          </div>
+          <p className="text-[11px] text-slate-600">
+            多頁控制請見下方「多頁疊合」：換頁共用標註、可疊加與鎖定對齊。
+          </p>
         )}
 
       {floorPlan && (
         <p className="truncate text-xs text-slate-600">
           目前：{floorPlan.fileName}
           {floorPlan.mimeType === "application/pdf"
-            ? ` · 第 ${floorPlan.page} 頁`
+            ? ` · 第 ${floorPlan.page} 頁／共 ${floorPlan.pageCount} · 基準第 ${resolveBasePage(floorPlan)} 頁`
             : ""}
         </p>
       )}

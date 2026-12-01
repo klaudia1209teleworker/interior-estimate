@@ -1,12 +1,20 @@
 # 架構草案
 
-最後更新：2026-12-01（Asia/Taipei；工具列對比＋按鈕縮放）
+最後更新：2026-12-01（Asia/Taipei；牆段長度＋多頁共用標註）
 
 ## Canvas 互動備註（AnnotationCanvas）
 
 - 平移：`pointerdown`（tool=pan／中鍵／Alt）寫入 `panStart` ref（含當下 `offsetX`／`offsetY`）；`pointermove` **先快取** `panStart.current` 再算位移，避免 `setView` updater 延遲時 ref 已被 `pointerup` 清空而讀到 null。
-- **縮放**：**停用**滑鼠滾輪／觸控板縮放（`wheel` `preventDefault`，避免飄移）；改由工具列 **＋／－／重設**（`AnnotationCanvasHandle`）以**畫布中心**為錨點調整 `zoom`＋`offset`（錨點下影像座標不變）。重設還原載入時適配視圖。
-- **工具列對比**：標註工具列置於白底列；工具鈕與次要／outline（本機啟發式、重新載入、＋－重設）皆為**白底／淺底＋深字**高對比；選中為 teal 實心。圖面資訊列（「圖面：A3…」）與提示為**白底／淺底深字**，避免深底深字。
+- **縮放**：**停用**滑鼠滾輪／觸控板縮放視圖（`wheel` `preventDefault`，避免飄移）；改由工具列 **＋／－／重設**（`AnnotationCanvasHandle`）以**畫布中心**為錨點調整 `zoom`＋`offset`。重設還原載入時適配視圖。對齊微調模式下滾輪改縮放**底圖對齊**。
+- **選取／牆長**：工具「選取」點擊牆段；畫完牆會提示輸入實際長度（m）；圖上標示確認長度；右側「牆段長度」列表可覆寫／改回推算／改牆高。
+- **工具列對比**：標註工具列置於白底列；工具鈕與次要／outline（本機啟發式、重新載入、＋－重設）皆為**白底／淺底＋深字**高對比；選中為 teal 實心。圖面資訊列與提示為**白底／淺底深字**。
+
+## 多頁 PDF 共用標註
+
+- 標註座標綁**基準頁**（預設第 1 頁，可自選）的 `coordWidth`／`coordHeight`；換頁只換底圖與 `pageAlignments`，**不重畫、不清標註**。
+- 預設各頁**同尺寸原點對齊**（offset 0、scale 1）；可「微調對齊」拖曳／滾輪後「鎖定對齊」。
+- 可選疊加其他頁半透明底圖（`overlayPages`＋記憶體 `PageImageCache`）。
+- MVP：**全專案一份** `drawingMeta`／手動比例尺；不做每頁覆寫（若日後需要須警告面積混用風險）。
 
 ## 技術棧（已確認）
 
@@ -33,7 +41,7 @@
 src/
   app/             # App Router 頁面＋ api/vision-draft
   components/      # UI（含 ApiKeySettings、DrawingMetaPanel、編輯器、施工等）
-  lib/             # 型別、DB、drawing-meta、面積、work、PDF、auto-draft、vision-draft、openai-api-key
+  lib/             # 型別、DB、drawing-meta、page-align、page-images、面積、work、PDF、auto-draft、vision-draft、openai-api-key
   hooks/           # 專案狀態 hook
 public/            # 靜態資源（含 sample-floorplan.pdf）
 ```
@@ -41,14 +49,14 @@ public/            # 靜態資源（含 sample-floorplan.pdf）
 ## 資料模型（IndexedDB）
 
 - `projects`：專案 meta（名稱、客戶、開工日、`workItems`／`payments`／`schedule` 嵌套）
-- `floorPlans`：底圖 blob／頁碼／`drawingMeta`（紙幅＋比例）／可選手動 `scale`
-- `annotations`：牆段、地板多邊形、覆寫面積
+- `floorPlans`：底圖 blob／目前頁／`drawingMeta`（紙幅＋比例）／可選手動 `scale`／`basePage`＋`coordWidth`/`coordHeight`／`overlayPages`／`pageAlignments`
+- `annotations`：牆段（含可選 `lengthOverrideM`）、地板多邊形、覆寫面積（綁 `floorPlanId`，與頁碼無關）
 
-### 比例換算（`src/lib/drawing-meta.ts`＋`area.ts`）
+### 比例換算（`src/lib/drawing-meta.ts`＋`page-align.ts`＋`area.ts`）
 
 1. **圖面基本資料（必填）**：ISO 紙幅（或自訂 mm）× 方向 × 繪圖比例 `1:N`  
    - 紙面寬高（mm）× N → 實際寬高（m）  
-   - 假設渲染影像對應整張紙；m/px = 寬向與高向換算之平均
+   - m/px 以**基準頁座標系**（`coordWidth`/`coordHeight`）換算
 2. **手動兩點比例尺（覆寫）**：若 `floorPlan.scale` 存在且有效，面積換算**優先**採用；可清除以回到紙幅比例
 3. 未完成 `drawingMeta` 前：鎖住標註工具與自動導入（僅可平移預覽）
 
@@ -56,7 +64,7 @@ public/            # 靜態資源（含 sample-floorplan.pdf）
 
 面積公式：
 
-- 牆：折線長度（公尺）× 預設高度（公尺）→ m²；可覆寫
+- 牆：每段**確認長度**（`lengthOverrideM` 或比例推算折線長）× 牆高 → m²，再依內／外牆加總；面積彙總列仍可整類覆寫
 - 地板：多邊形面積（像素→公尺²）
 - 坪 = m² ÷ 3.305785
 

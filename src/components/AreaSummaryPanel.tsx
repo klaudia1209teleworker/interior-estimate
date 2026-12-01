@@ -167,7 +167,8 @@ export function AreaSummaryPanel({
         </div>
       )}
       <p className="text-[10px] text-slate-500">
-        牆面積 = 折線長度 × 牆高；坪 = m² ÷ 3.305785。僅計入已確認標註。
+        牆面積 = 各牆段確認長度（比例推算或手動覆寫）× 牆高後加總；坪 = m² ÷
+        3.305785。僅計入已確認標註。請於「牆段長度」列表逐段核對。
       </p>
     </section>
   );
