@@ -418,13 +418,16 @@ export function AnnotationCanvas({
   const onPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    if (panning && panStart.current) {
-      const dx = e.clientX - panStart.current.x;
-      const dy = e.clientY - panStart.current.y;
+    const start = panStart.current;
+    if (panning && start) {
+      // 先快取 start，避免 setView updater 延遲執行時 panStart 已被 pointerup 清空
+      const dx = e.clientX - start.x;
+      const dy = e.clientY - start.y;
+      const { ox, oy } = start;
       setView((v) => ({
         ...v,
-        offsetX: panStart.current!.ox + dx,
-        offsetY: panStart.current!.oy + dy,
+        offsetX: ox + dx,
+        offsetY: oy + dy,
       }));
       return;
     }

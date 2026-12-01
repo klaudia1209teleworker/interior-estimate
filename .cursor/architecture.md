@@ -2,6 +2,10 @@
 
 最後更新：2026-12-01（Asia/Taipei）
 
+## Canvas 互動備註（AnnotationCanvas）
+
+- 平移：`pointerdown`（tool=pan／中鍵／Alt）寫入 `panStart` ref（含當下 `offsetX`／`offsetY`）；`pointermove` **先快取** `panStart.current` 再算位移，避免 `setView` updater 延遲時 ref 已被 `pointerup` 清空而讀到 null。
+
 ## 技術棧（已確認）
 
 | 層 | 選擇 | 備註 |
