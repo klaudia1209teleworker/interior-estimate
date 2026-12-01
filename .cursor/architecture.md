@@ -6,7 +6,7 @@
 
 | 層 | 選擇 | 備註 |
 |----|------|------|
-| 框架 | Next.js App Router + TypeScript | 本機 `npm run dev` |
+| 框架 | Next.js App Router + TypeScript | 本機 `npm run dev`；未啟用 Cache Components（本機 IndexedDB SPA） |
 | UI | React 19 + Tailwind CSS 4 | 工具型繁中 UI |
 | 持久化 | Dexie（IndexedDB） | 全部本機；無後端 DB |
 | PDF | pdfjs-dist | 瀏覽器本機渲染頁面為 canvas／PNG |
