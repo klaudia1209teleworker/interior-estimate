@@ -147,7 +147,7 @@ export function useProjectWorkspace(projectId: string) {
 
   const areaSummary: AreaSummary | null =
     annotation && floorPlan
-      ? computeAreaSummary(annotation, floorPlan.scale, false)
+      ? computeAreaSummary(annotation, floorPlan, false)
       : null;
 
   return {

@@ -4,13 +4,19 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { AnnotationCanvas } from "@/components/AnnotationCanvas";
 import { AreaSummaryPanel } from "@/components/AreaSummaryPanel";
-import { UploadPanel } from "@/components/UploadPanel";
 import { BudgetPanel } from "@/components/BudgetPanel";
 import { ConstructionPanel } from "@/components/ConstructionPanel";
+import { DrawingMetaPanel } from "@/components/DrawingMetaPanel";
 import { GanttPanel } from "@/components/GanttPanel";
 import { PaymentPanel } from "@/components/PaymentPanel";
+import { UploadPanel } from "@/components/UploadPanel";
 import { useProjectWorkspace } from "@/hooks/useProjectWorkspace";
 import { runLocalAutoDraft } from "@/lib/auto-draft";
+import {
+  describeDrawingMeta,
+  isDrawingMetaComplete,
+  resolveScaleSource,
+} from "@/lib/drawing-meta";
 import { loadHtmlImage } from "@/lib/pdf";
 import type { EditorTool } from "@/lib/types";
 
@@ -44,6 +50,10 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   const [autoMsg, setAutoMsg] = useState<string | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);
 
+  const metaReady = isDrawingMetaComplete(floorPlan?.drawingMeta);
+  const scaleSource = floorPlan ? resolveScaleSource(floorPlan) : "none";
+  const canAnnotate = Boolean(floorPlan?.pageImageBlob) && metaReady;
+
   const draftCount = useMemo(() => {
     if (!annotation) return 0;
     return (
@@ -71,8 +81,22 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     );
   }
 
+  function selectTool(next: EditorTool) {
+    if (!canAnnotate && next !== "pan") {
+      setAutoMsg("請先於右側完成「圖面基本資料」（紙幅與繪圖比例）");
+      setTab("plan");
+      return;
+    }
+    setTool(next);
+  }
+
   async function runAutoDraft() {
     if (!project) return;
+    if (!metaReady) {
+      setAutoMsg("請先完成圖面基本資料後再執行自動底稿");
+      setTab("plan");
+      return;
+    }
     if (!pageImageUrl || !floorPlan?.pageWidth || !floorPlan.pageHeight) {
       setAutoMsg("請先上傳並顯示底圖");
       return;
@@ -155,23 +179,30 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <main className="flex min-h-[50vh] min-w-0 flex-1 flex-col gap-2 p-3">
           <div className="flex flex-wrap items-center gap-2">
-            {TOOLS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={`rounded px-2.5 py-1.5 text-xs font-medium ${
-                  tool === t.id
-                    ? "bg-teal-700 text-white"
-                    : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                }`}
-                onClick={() => setTool(t.id)}
-              >
-                {t.label}
-              </button>
-            ))}
+            {TOOLS.map((t) => {
+              const locked = !canAnnotate && t.id !== "pan";
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  disabled={locked}
+                  title={
+                    locked ? "請先完成圖面基本資料" : undefined
+                  }
+                  className={`rounded px-2.5 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
+                    tool === t.id
+                      ? "bg-teal-700 text-white"
+                      : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                  }`}
+                  onClick={() => selectTool(t.id)}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
             <button
               type="button"
-              disabled={autoBusy || !pageImageUrl}
+              disabled={autoBusy || !pageImageUrl || !canAnnotate}
               className="rounded border border-sky-700/70 bg-sky-950/50 px-2.5 py-1.5 text-xs text-sky-100 hover:bg-sky-900/60 disabled:opacity-40"
               onClick={() => void runAutoDraft()}
             >
@@ -185,6 +216,17 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               重新載入
             </button>
           </div>
+          {floorPlan?.pageImageBlob && !metaReady && (
+            <p className="rounded border border-amber-800/50 bg-amber-950/40 px-2 py-1.5 text-xs text-amber-100">
+              已上傳底圖。請先於右側填寫並確認「圖面基本資料」（紙幅、繪圖比例），再進行自動底稿或標註。
+            </p>
+          )}
+          {metaReady && floorPlan?.drawingMeta && (
+            <p className="text-[11px] text-slate-400">
+              圖面：{describeDrawingMeta(floorPlan.drawingMeta)}
+              {scaleSource === "manual" ? " · 目前以手動比例尺覆寫" : ""}
+            </p>
+          )}
           {autoMsg && (
             <p className="text-xs text-sky-200/90">{autoMsg}</p>
           )}
@@ -194,13 +236,16 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 imageUrl={pageImageUrl}
                 imageWidth={floorPlan?.pageWidth ?? 800}
                 imageHeight={floorPlan?.pageHeight ?? 600}
-                tool={tool}
+                tool={canAnnotate ? tool : "pan"}
                 annotation={annotation}
                 scale={floorPlan?.scale}
                 wallHeightM={project.defaultWallHeightM}
-                onAnnotationChange={(next) => void persistAnnotation(next)}
+                onAnnotationChange={(next) => {
+                  if (!canAnnotate) return;
+                  void persistAnnotation(next);
+                }}
                 onScaleChange={(scale) => {
-                  if (!floorPlan) return;
+                  if (!floorPlan || !canAnnotate) return;
                   void persistFloorPlan({ ...floorPlan, scale });
                 }}
               />
@@ -248,11 +293,34 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                     await reload();
                   }}
                 />
+                {floorPlan?.pageImageBlob && (
+                  <DrawingMetaPanel
+                    key={`${floorPlan.id}-${floorPlan.page}-${floorPlan.drawingMeta?.confirmedAt ?? "new"}`}
+                    floorPlan={floorPlan}
+                    onSave={async (meta) => {
+                      await persistFloorPlan({
+                        ...floorPlan,
+                        drawingMeta: meta,
+                      });
+                      setAutoMsg("圖面基本資料已確認，可開始標註或自動底稿");
+                    }}
+                  />
+                )}
                 <AreaSummaryPanel
                   summary={areaSummary}
-                  hasScale={Boolean(floorPlan?.scale)}
+                  scaleSource={scaleSource}
                   annotation={annotation}
                   draftCount={draftCount}
+                  onClearManualScale={
+                    floorPlan?.scale
+                      ? () => {
+                          void persistFloorPlan({
+                            ...floorPlan,
+                            scale: undefined,
+                          });
+                        }
+                      : undefined
+                  }
                   onOverridesChange={(overrides) => {
                     if (!annotation) return;
                     void persistAnnotation({ ...annotation, overrides });

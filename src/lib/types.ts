@@ -23,6 +23,27 @@ export interface ScaleCalibration {
   realMeters: number;
 }
 
+/** ISO 紙幅或自訂 */
+export type PaperSizeId = "A0" | "A1" | "A2" | "A3" | "A4" | "A5" | "custom";
+export type PaperOrientation = "portrait" | "landscape";
+
+/**
+ * 圖面基本資料（上傳／選頁後、標註前必填）
+ * 用紙幅實體尺寸 × 繪圖比例換算實際公尺；手動兩點比例尺可覆寫校正。
+ */
+export interface DrawingMeta {
+  paperSize: PaperSizeId;
+  orientation: PaperOrientation;
+  /** paperSize === "custom" 時的紙寬（mm） */
+  customWidthMm?: number;
+  /** paperSize === "custom" 時的紙高（mm） */
+  customHeightMm?: number;
+  /** 繪圖比例分母：50 表示 1:50 */
+  scaleDenominator: number;
+  /** 使用者確認時間 */
+  confirmedAt?: number;
+}
+
 export interface WallSegment {
   id: string;
   kind: WallKind;
@@ -61,6 +82,12 @@ export interface FloorPlanRecord {
   pageImageBlob?: Blob;
   pageWidth?: number;
   pageHeight?: number;
+  /** 紙幅＋繪圖比例（標註前必填） */
+  drawingMeta?: DrawingMeta;
+  /**
+   * 手動兩點比例尺（覆寫／校正）。
+   * 若存在且有效，面積換算優先採用此值，而非 drawingMeta。
+   */
   scale?: ScaleCalibration;
   updatedAt: number;
 }

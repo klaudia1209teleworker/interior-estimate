@@ -24,8 +24,8 @@
 .cursor/           # 權威產品／MVP／架構規格
 src/
   app/             # App Router 頁面
-  components/      # UI（編輯器、施工／預算／收款／甘特面板）
-  lib/             # 型別、DB、面積、work 計算、PDF、自動底稿
+  components/      # UI（含 DrawingMetaPanel、編輯器、施工等）
+  lib/             # 型別、DB、drawing-meta、面積、work、PDF、自動底稿
   hooks/           # 專案狀態 hook
 public/            # 靜態資源（含 sample-floorplan.pdf）
 ```
@@ -33,14 +33,18 @@ public/            # 靜態資源（含 sample-floorplan.pdf）
 ## 資料模型（IndexedDB）
 
 - `projects`：專案 meta（名稱、客戶、開工日、`workItems`／`payments`／`schedule` 嵌套）
-- `floorPlans`：底圖 blob／頁碼／比例尺
+- `floorPlans`：底圖 blob／頁碼／`drawingMeta`（紙幅＋比例）／可選手動 `scale`
 - `annotations`：牆段、地板多邊形、覆寫面積
 
-施工／預算／甘特計算集中於 `src/lib/work.ts`：
+### 比例換算（`src/lib/drawing-meta.ts`＋`area.ts`）
 
-- 數量：`quantityOverride` 優先，否則依 `areaLink` 取面積彙總；`areaLink: "none"` 為固定數量
-- 應收＝各項 數量×單價；已收＝收款加總；未收＝應收−已收
-- 甘特：`startDate`＋`startOffsetDays`；總工期＝各項結束偏移的最大值（允許重疊）
+1. **圖面基本資料（必填）**：ISO 紙幅（或自訂 mm）× 方向 × 繪圖比例 `1:N`  
+   - 紙面寬高（mm）× N → 實際寬高（m）  
+   - 假設渲染影像對應整張紙；m/px = 寬向與高向換算之平均
+2. **手動兩點比例尺（覆寫）**：若 `floorPlan.scale` 存在且有效，面積換算**優先**採用；可清除以回到紙幅比例
+3. 未完成 `drawingMeta` 前：鎖住標註工具與自動底稿（僅可平移預覽）
+
+施工／預算／甘特計算集中於 `src/lib/work.ts`。
 
 面積公式：
 

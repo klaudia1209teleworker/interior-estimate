@@ -1,6 +1,12 @@
+import {
+  isDrawingMetaComplete,
+  metersPerPixelFromMeta,
+  resolveScaleSource,
+} from "./drawing-meta";
 import type {
   AnnotationRecord,
   AreaSummary,
+  FloorPlanRecord,
   FloorPolygon,
   Point,
   ScaleCalibration,
@@ -40,6 +46,30 @@ export function metersPerPixel(scale?: ScaleCalibration): number | null {
   return scale.realMeters / px;
 }
 
+/** 手動比例尺優先；否則用紙幅＋繪圖比例 */
+export function resolveMetersPerPixel(
+  plan: Pick<
+    FloorPlanRecord,
+    "scale" | "drawingMeta" | "pageWidth" | "pageHeight"
+  >,
+): number | null {
+  const source = resolveScaleSource(plan);
+  if (source === "manual") return metersPerPixel(plan.scale);
+  if (
+    source === "drawingMeta" &&
+    isDrawingMetaComplete(plan.drawingMeta) &&
+    plan.pageWidth &&
+    plan.pageHeight
+  ) {
+    return metersPerPixelFromMeta(
+      plan.drawingMeta,
+      plan.pageWidth,
+      plan.pageHeight,
+    );
+  }
+  return null;
+}
+
 export function wallAreaM2(
   wall: WallSegment,
   mPerPx: number | null,
@@ -60,11 +90,22 @@ export function floorAreaM2(
 
 export function computeAreaSummary(
   annotation: Pick<AnnotationRecord, "walls" | "floors" | "overrides">,
-  scale: ScaleCalibration | undefined,
+  planOrScale:
+    | Pick<
+        FloorPlanRecord,
+        "scale" | "drawingMeta" | "pageWidth" | "pageHeight"
+      >
+    | ScaleCalibration
+    | undefined,
   /** 僅計入已確認（非 draft）標註；draft 仍可選擇計入 */
   includeDraft = false,
 ): AreaSummary {
-  const mPerPx = metersPerPixel(scale);
+  let mPerPx: number | null = null;
+  if (planOrScale && "p1" in planOrScale && "p2" in planOrScale) {
+    mPerPx = metersPerPixel(planOrScale);
+  } else if (planOrScale) {
+    mPerPx = resolveMetersPerPixel(planOrScale);
+  }
   const walls = includeDraft
     ? annotation.walls
     : annotation.walls.filter((w) => !w.draft);

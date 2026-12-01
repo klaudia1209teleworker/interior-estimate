@@ -60,6 +60,7 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
           pageImageBlob: rendered.blob,
           pageWidth: rendered.width,
           pageHeight: rendered.height,
+          drawingMeta: floorPlan?.drawingMeta,
           scale: floorPlan?.scale,
           updatedAt: Date.now(),
         };
@@ -82,6 +83,7 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
           pageImageBlob: file,
           pageWidth: size.width,
           pageHeight: size.height,
+          drawingMeta: floorPlan?.drawingMeta,
           scale: floorPlan?.scale,
           updatedAt: Date.now(),
         };
@@ -120,6 +122,7 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
         pageImageBlob: rendered.blob,
         pageWidth: rendered.width,
         pageHeight: rendered.height,
+        drawingMeta: floorPlan?.drawingMeta,
         scale: floorPlan?.scale,
         updatedAt: Date.now(),
       };

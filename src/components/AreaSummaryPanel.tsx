@@ -5,11 +5,13 @@ import { formatM2, formatPing } from "@/lib/units";
 
 interface Props {
   summary: AreaSummary | null;
-  hasScale: boolean;
+  /** none | drawingMeta | manual */
+  scaleSource: "none" | "drawingMeta" | "manual";
   annotation: AnnotationRecord | null;
   onOverridesChange: (overrides: AnnotationRecord["overrides"]) => void;
   onConfirmDrafts: () => void;
   onClearDrafts: () => void;
+  onClearManualScale?: () => void;
   draftCount: number;
 }
 
@@ -43,7 +45,10 @@ function Row({
           type="button"
           className="rounded border border-slate-600 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
           onClick={() => {
-            const raw = window.prompt(`${label} 面積覆寫（m²）`, String(m2.toFixed(2)));
+            const raw = window.prompt(
+              `${label} 面積覆寫（m²）`,
+              String(m2.toFixed(2)),
+            );
             if (raw == null || raw.trim() === "") return;
             const n = Number(raw);
             if (Number.isFinite(n) && n >= 0) onOverride(n);
@@ -67,11 +72,12 @@ function Row({
 
 export function AreaSummaryPanel({
   summary,
-  hasScale,
+  scaleSource,
   annotation,
   onOverridesChange,
   onConfirmDrafts,
   onClearDrafts,
+  onClearManualScale,
   draftCount,
 }: Props) {
   if (!annotation) {
@@ -86,10 +92,29 @@ export function AreaSummaryPanel({
   return (
     <section className="space-y-2">
       <h2 className="text-sm font-semibold text-slate-200">面積彙總</h2>
-      {!hasScale && (
+      {scaleSource === "none" && (
         <p className="rounded border border-amber-700/50 bg-amber-950/40 px-2 py-1.5 text-xs text-amber-200">
-          尚未設定比例尺，面積暫為 0。請用「比例尺」工具量測。
+          尚未完成圖面基本資料，面積暫為 0。請先填紙幅與繪圖比例。
         </p>
+      )}
+      {scaleSource === "drawingMeta" && (
+        <p className="rounded border border-slate-700 bg-slate-900/50 px-2 py-1.5 text-[11px] text-slate-300">
+          換算來源：紙幅＋繪圖比例。可用「比例尺」工具兩點量測做覆寫校正。
+        </p>
+      )}
+      {scaleSource === "manual" && (
+        <div className="rounded border border-sky-800/50 bg-sky-950/30 px-2 py-1.5 text-[11px] text-sky-100">
+          換算來源：手動兩點比例尺（覆寫中）
+          {onClearManualScale && (
+            <button
+              type="button"
+              className="ml-2 underline hover:text-white"
+              onClick={onClearManualScale}
+            >
+              清除覆寫、改用紙幅比例
+            </button>
+          )}
+        </div>
       )}
       {draftCount > 0 && (
         <div className="flex flex-wrap gap-2 rounded border border-sky-800/50 bg-sky-950/30 px-2 py-1.5 text-xs text-sky-100">
