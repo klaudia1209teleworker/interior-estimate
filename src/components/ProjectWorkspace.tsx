@@ -2,7 +2,10 @@
 
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
-import { AnnotationCanvas } from "@/components/AnnotationCanvas";
+import {
+  AnnotationCanvas,
+  type AnnotationCanvasHandle,
+} from "@/components/AnnotationCanvas";
 import { ApiKeySettings } from "@/components/ApiKeySettings";
 import { AreaSummaryPanel } from "@/components/AreaSummaryPanel";
 import { BudgetPanel } from "@/components/BudgetPanel";
@@ -34,6 +37,13 @@ const TOOLS: { id: EditorTool; label: string }[] = [
   { id: "floor", label: "地板" },
 ];
 
+/** 工具列次要／outline 鈕：白底深字高對比 */
+const TOOLBAR_BTN =
+  "rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40";
+const TOOLBAR_BTN_ACTIVE = "rounded border border-teal-700 bg-teal-700 px-2.5 py-1.5 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-40";
+const TOOLBAR_BTN_ACCENT =
+  "rounded border border-sky-500 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-950 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-40";
+
 type SideTab = "plan" | "work" | "budget" | "pay" | "gantt";
 
 export function ProjectWorkspace({ projectId }: { projectId: string }) {
@@ -55,7 +65,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   const [tab, setTab] = useState<SideTab>("plan");
   const [autoMsg, setAutoMsg] = useState<string | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);
+  const [zoomPct, setZoomPct] = useState(100);
   const autoBusyRef = useRef(false);
+  const canvasRef = useRef<AnnotationCanvasHandle>(null);
 
   const metaReady = isDrawingMetaComplete(floorPlan?.drawingMeta);
   const scaleSource = floorPlan ? resolveScaleSource(floorPlan) : "none";
@@ -243,7 +255,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <main className="flex min-h-[50vh] min-w-0 flex-1 flex-col gap-2 p-3">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-200 bg-white p-2">
             {TOOLS.map((t) => {
               const locked = !canAnnotate && t.id !== "pan";
               return (
@@ -254,21 +266,59 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                   title={
                     locked ? "請先完成圖面基本資料" : undefined
                   }
-                  className={`rounded px-2.5 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
-                    tool === t.id
-                      ? "bg-teal-700 text-white"
-                      : "bg-slate-200 text-slate-700 hover:bg-slate-300"
-                  }`}
+                  className={
+                    tool === t.id ? TOOLBAR_BTN_ACTIVE : TOOLBAR_BTN
+                  }
                   onClick={() => selectTool(t.id)}
                 >
                   {t.label}
                 </button>
               );
             })}
+            <span
+              className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:inline-block"
+              aria-hidden
+            />
+            <button
+              type="button"
+              disabled={!annotation}
+              className={TOOLBAR_BTN}
+              title="縮小（以畫布中心為準）"
+              aria-label="縮小"
+              onClick={() => canvasRef.current?.zoomOut()}
+            >
+              －
+            </button>
+            <span className="min-w-[3.25rem] rounded border border-slate-200 bg-slate-50 px-1.5 py-1 text-center text-[11px] font-semibold tabular-nums text-slate-900">
+              {zoomPct}%
+            </span>
+            <button
+              type="button"
+              disabled={!annotation}
+              className={TOOLBAR_BTN}
+              title="放大（以畫布中心為準）"
+              aria-label="放大"
+              onClick={() => canvasRef.current?.zoomIn()}
+            >
+              ＋
+            </button>
+            <button
+              type="button"
+              disabled={!annotation}
+              className={TOOLBAR_BTN}
+              title="重設為適配視圖"
+              onClick={() => canvasRef.current?.resetView()}
+            >
+              重設
+            </button>
+            <span
+              className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:inline-block"
+              aria-hidden
+            />
             <button
               type="button"
               disabled={autoBusy || !pageImageUrl || !canAnnotate}
-              className="rounded border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs text-sky-900 hover:bg-sky-100 disabled:opacity-40"
+              className={TOOLBAR_BTN_ACCENT}
               title="優先雲端 Vision；缺 key 或失敗時回退本機啟發式"
               onClick={() => void runAutoImport("vision")}
             >
@@ -277,7 +327,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             <button
               type="button"
               disabled={autoBusy || !pageImageUrl || !canAnnotate}
-              className="rounded border border-slate-300 px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+              className={TOOLBAR_BTN}
               title="僅本機啟發式，不上傳圖面"
               onClick={() => void runAutoImport("local")}
             >
@@ -285,30 +335,33 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             </button>
             <button
               type="button"
-              className="rounded border border-slate-300 px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-100"
+              className={TOOLBAR_BTN}
               onClick={() => void reload()}
             >
               重新載入
             </button>
           </div>
           {floorPlan?.pageImageBlob && !metaReady && (
-            <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
+            <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950">
               已上傳底圖。請先於右側填寫並確認「圖面基本資料」（紙幅、繪圖比例），確認後會自動嘗試 Vision
               導入，亦可手動標註。
             </p>
           )}
           {metaReady && floorPlan?.drawingMeta && (
-            <p className="text-[11px] text-slate-600">
+            <p className="rounded border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-900">
               圖面：{describeDrawingMeta(floorPlan.drawingMeta)}
               {scaleSource === "manual" ? " · 目前以手動比例尺覆寫" : ""}
             </p>
           )}
           {autoMsg && (
-            <p className="text-xs text-sky-800">{autoMsg}</p>
+            <p className="rounded border border-sky-200 bg-sky-50 px-2 py-1.5 text-xs text-sky-950">
+              {autoMsg}
+            </p>
           )}
           <div className="min-h-0 flex-1">
             {annotation ? (
               <AnnotationCanvas
+                ref={canvasRef}
                 imageUrl={pageImageUrl}
                 imageWidth={floorPlan?.pageWidth ?? 800}
                 imageHeight={floorPlan?.pageHeight ?? 600}
@@ -316,6 +369,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 annotation={annotation}
                 scale={floorPlan?.scale}
                 wallHeightM={project.defaultWallHeightM}
+                onZoomChange={(z) =>
+                  setZoomPct(Math.max(1, Math.round(z * 100)))
+                }
                 onAnnotationChange={(next) => {
                   if (!canAnnotate) return;
                   void persistAnnotation(next);
@@ -326,7 +382,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 }}
               />
             ) : (
-              <div className="flex h-full items-center justify-center rounded-md border border-dashed border-slate-300 text-sm text-slate-500">
+              <div className="flex h-full items-center justify-center rounded-md border border-dashed border-slate-300 bg-white text-sm text-slate-600">
                 請先於右側上傳平面圖
               </div>
             )}

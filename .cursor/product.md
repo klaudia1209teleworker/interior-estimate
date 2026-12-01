@@ -28,7 +28,7 @@
 
 - 單一專案估價與甘特
 - 本機 IndexedDB 持久化
-- 繁體中文 UI（淺色工具型主題，高對比）
+- 繁體中文 UI（淺色工具型主題，高對比；標註工具列／圖面資訊列淺底深字；縮放以工具列＋／－／重設，停用滾輪）
 - 本機開發與執行（`~/Projects/interior-estimate`）
 - 雲端 Vision 自動導入（**使用者自備 API key**，存 localStorage；圖面縮圖經本機 API 轉送供應商；`.env.local` 僅代開發備援）
 

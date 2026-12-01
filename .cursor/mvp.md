@@ -13,7 +13,7 @@
 | M1 | 專案建立／列表／開啟 | ✅ | IndexedDB 本機 |
 | M2 | 上傳 PDF／圖片 | ✅ | PDF 選頁預覽 |
 | M2b | 圖面基本資料（紙幅＋比例） | ✅ | 標註／自動導入前必填；用紙幅換算實際尺寸 |
-| M3 | 底圖顯示與縮放平移 | ✅ | Canvas |
+| M3 | 底圖顯示與縮放平移 | ✅ | Canvas；縮放僅工具列＋／－／重設（停用滾輪） |
 | M4 | 比例尺設定 | ✅ | 紙幅＋比例為主；手動兩點為覆寫／校正 |
 | M5 | 牆段標註（內牆／外牆） | ✅ | 折線編輯（需先完成 M2b） |
 | M6 | 地板區域標註 | ✅ | 多邊形（需先完成 M2b） |
@@ -47,6 +47,7 @@
 - 使用者自備 API key：UI 輸入／儲存／清除；Vision 優先 localStorage → `.env.local`；啟發式為品質較弱備援；`.cursor`／README 已回寫；追加 PR #1
 - **Canvas 平移 panStart null（本回合，Asia/Taipei）**：`AnnotationCanvas` `onPointerMove` 在 `setView` updater 前快取 `panStart`（避免 pointerup 清空後讀 `ox`／`oy`）；`npm run lint` 通過；追加 PR #1
 - **淺色主題（本回合，Asia/Taipei）**：全域 tokens／`globals.css` 改淺色冷灰底＋白面板＋深字高對比；各頁面／面板 Tailwind 自深色 slate 改淺色；Canvas 底與標註描邊加深；避免紫白／奶油 terracotta；`npm run lint`／`build`；追加 PR #1
+- **工具列對比＋縮放（本回合，Asia/Taipei）**：工具列鈕統一淺底深字（含本機啟發式／重新載入）；圖面資訊列白底深字；停用滾輪縮放改＋／－／重設（畫布中心錨點）；`npm run lint`／`build`；追加 PR #1
 
 ## 非目標（MVP）
 

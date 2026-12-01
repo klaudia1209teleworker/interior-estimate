@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  forwardRef,
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -27,6 +29,15 @@ interface Props {
   wallHeightM: number;
   onAnnotationChange: (next: AnnotationRecord) => void;
   onScaleChange: (scale: ScaleCalibration) => void;
+  /** 縮放比例變更（0–1 起算的絕對 zoom，非百分比） */
+  onZoomChange?: (zoom: number) => void;
+}
+
+export interface AnnotationCanvasHandle {
+  zoomIn: () => void;
+  zoomOut: () => void;
+  /** 重設為載入時的適配縮放與偏移（不飄移） */
+  resetView: () => void;
 }
 
 interface ViewState {
@@ -34,6 +45,10 @@ interface ViewState {
   offsetY: number;
   zoom: number;
 }
+
+const MIN_ZOOM = 0.15;
+const MAX_ZOOM = 4;
+const ZOOM_STEP = 1.2;
 
 function canvasToImage(
   clientX: number,
@@ -45,6 +60,24 @@ function canvasToImage(
   return {
     x: (clientX - rect.left - view.offsetX) / view.zoom,
     y: (clientY - rect.top - view.offsetY) / view.zoom,
+  };
+}
+
+/** 以錨點為中心縮放，保持錨點下影像座標不變（避免飄移） */
+function zoomAround(
+  view: ViewState,
+  nextZoom: number,
+  anchorX: number,
+  anchorY: number,
+): ViewState {
+  const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom));
+  if (z === view.zoom) return view;
+  const imgX = (anchorX - view.offsetX) / view.zoom;
+  const imgY = (anchorY - view.offsetY) / view.zoom;
+  return {
+    zoom: z,
+    offsetX: anchorX - imgX * z,
+    offsetY: anchorY - imgY * z,
   };
 }
 
@@ -197,99 +230,109 @@ function paint(
   ctx.restore();
 }
 
-export function AnnotationCanvas({
-  imageUrl,
-  imageWidth,
-  imageHeight,
-  tool,
-  annotation,
-  scale,
-  wallHeightM,
-  onAnnotationChange,
-  onScaleChange,
-}: Props) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
-  const [imgVersion, setImgVersion] = useState(0);
-  const [view, setView] = useState<ViewState>({
-    offsetX: 40,
-    offsetY: 40,
-    zoom: 0.6,
-  });
-  const [draftPoints, setDraftPoints] = useState<Point[]>([]);
-  const [scaleDraft, setScaleDraft] = useState<Point | null>(null);
-  const [panning, setPanning] = useState(false);
-  const panStart = useRef<{ x: number; y: number; ox: number; oy: number } | null>(
-    null,
-  );
-  const [hover, setHover] = useState<Point | null>(null);
+export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
+  function AnnotationCanvas(
+    {
+      imageUrl,
+      imageWidth,
+      imageHeight,
+      tool,
+      annotation,
+      scale,
+      wallHeightM,
+      onAnnotationChange,
+      onScaleChange,
+      onZoomChange,
+    },
+    ref,
+  ) {
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const imgRef = useRef<HTMLImageElement | null>(null);
+    const fitViewRef = useRef<ViewState>({
+      offsetX: 40,
+      offsetY: 40,
+      zoom: 0.6,
+    });
+    const [imgVersion, setImgVersion] = useState(0);
+    const [view, setView] = useState<ViewState>({
+      offsetX: 40,
+      offsetY: 40,
+      zoom: 0.6,
+    });
+    const [draftPoints, setDraftPoints] = useState<Point[]>([]);
+    const [scaleDraft, setScaleDraft] = useState<Point | null>(null);
+    const [panning, setPanning] = useState(false);
+    const panStart = useRef<{
+      x: number;
+      y: number;
+      ox: number;
+      oy: number;
+    } | null>(null);
+    const [hover, setHover] = useState<Point | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    if (!imageUrl) {
-      imgRef.current = null;
-      // 下一幀標記重繪，避免在 effect 同步 setState
-      queueMicrotask(() => {
-        if (!cancelled) setImgVersion((v) => v + 1);
+    function applyView(next: ViewState) {
+      setView(next);
+      onZoomChange?.(next.zoom);
+    }
+
+    function zoomByFactor(factor: number) {
+      const canvas = canvasRef.current;
+      const ax = canvas ? canvas.clientWidth / 2 : 0;
+      const ay = canvas ? canvas.clientHeight / 2 : 0;
+      setView((v) => {
+        const next = zoomAround(v, v.zoom * factor, ax, ay);
+        onZoomChange?.(next.zoom);
+        return next;
       });
+    }
+
+    useImperativeHandle(ref, () => ({
+      zoomIn: () => zoomByFactor(ZOOM_STEP),
+      zoomOut: () => zoomByFactor(1 / ZOOM_STEP),
+      resetView: () => applyView({ ...fitViewRef.current }),
+    }));
+
+    useEffect(() => {
+      let cancelled = false;
+      if (!imageUrl) {
+        imgRef.current = null;
+        // 下一幀標記重繪，避免在 effect 同步 setState
+        queueMicrotask(() => {
+          if (!cancelled) setImgVersion((v) => v + 1);
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
+      const img = new Image();
+      img.onload = () => {
+        if (cancelled) return;
+        imgRef.current = img;
+        const canvas = canvasRef.current;
+        if (canvas && imageWidth > 0 && imageHeight > 0) {
+          const fit = Math.min(
+            (canvas.clientWidth - 80) / imageWidth,
+            (canvas.clientHeight - 80) / imageHeight,
+            1.2,
+          );
+          const next: ViewState = {
+            offsetX: 40,
+            offsetY: 40,
+            zoom: Number.isFinite(fit) && fit > 0 ? fit : 0.5,
+          };
+          fitViewRef.current = next;
+          applyView(next);
+        }
+        setImgVersion((v) => v + 1);
+      };
+      img.src = imageUrl;
       return () => {
         cancelled = true;
       };
-    }
-    const img = new Image();
-    img.onload = () => {
-      if (cancelled) return;
-      imgRef.current = img;
-      const canvas = canvasRef.current;
-      if (canvas && imageWidth > 0 && imageHeight > 0) {
-        const fit = Math.min(
-          (canvas.clientWidth - 80) / imageWidth,
-          (canvas.clientHeight - 80) / imageHeight,
-          1.2,
-        );
-        setView({
-          offsetX: 40,
-          offsetY: 40,
-          zoom: Number.isFinite(fit) && fit > 0 ? fit : 0.5,
-        });
-      }
-      setImgVersion((v) => v + 1);
-    };
-    img.src = imageUrl;
-    return () => {
-      cancelled = true;
-    };
-  }, [imageUrl, imageWidth, imageHeight]);
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- 僅在底圖變更時重設適配視圖
+    }, [imageUrl, imageWidth, imageHeight]);
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    paint(canvas, imgRef.current, {
-      imageWidth,
-      imageHeight,
-      annotation,
-      scale,
-      draftPoints,
-      hover,
-      scaleDraft,
-      tool,
-      view,
-    });
-  }, [
-    annotation,
-    draftPoints,
-    hover,
-    imageHeight,
-    imageWidth,
-    imgVersion,
-    scale,
-    scaleDraft,
-    tool,
-    view,
-  ]);
-
-  useEffect(() => {
-    const onResize = () => {
+    useEffect(() => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       paint(canvas, imgRef.current, {
@@ -303,173 +346,203 @@ export function AnnotationCanvas({
         tool,
         view,
       });
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [
-    annotation,
-    draftPoints,
-    hover,
-    imageHeight,
-    imageWidth,
-    scale,
-    scaleDraft,
-    tool,
-    view,
-  ]);
+    }, [
+      annotation,
+      draftPoints,
+      hover,
+      imageHeight,
+      imageWidth,
+      imgVersion,
+      scale,
+      scaleDraft,
+      tool,
+      view,
+    ]);
 
-  function commitWall(points: Point[], kind: "interior" | "exterior") {
-    if (points.length < 2) return;
-    const wall: WallSegment = {
-      id: newId(),
-      kind,
-      points,
-      heightM: wallHeightM,
-      draft: false,
-    };
-    onAnnotationChange({
-      ...annotation,
-      walls: [...annotation.walls, wall],
-      updatedAt: Date.now(),
-    });
-  }
-
-  function commitFloor(points: Point[]) {
-    if (points.length < 3) return;
-    const floor: FloorPolygon = {
-      id: newId(),
-      points,
-      draft: false,
-    };
-    onAnnotationChange({
-      ...annotation,
-      floors: [...annotation.floors, floor],
-      updatedAt: Date.now(),
-    });
-  }
-
-  function finishDraft(points = draftPoints, currentTool = tool) {
-    if (currentTool === "interiorWall") {
-      commitWall(points, "interior");
-      setDraftPoints([]);
-    } else if (currentTool === "exteriorWall") {
-      commitWall(points, "exterior");
-      setDraftPoints([]);
-    } else if (currentTool === "floor") {
-      commitFloor(points);
-      setDraftPoints([]);
-    }
-  }
-
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") {
-        setDraftPoints([]);
-        setScaleDraft(null);
-      }
-      if (ev.key === "Enter") {
-        finishDraft(draftPoints, tool);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 綁定最新 draft／tool
-  }, [annotation, draftPoints, tool, wallHeightM, onAnnotationChange]);
-
-  const onPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    canvas.setPointerCapture(e.pointerId);
-
-    if (tool === "pan" || e.button === 1 || e.altKey) {
-      setPanning(true);
-      panStart.current = {
-        x: e.clientX,
-        y: e.clientY,
-        ox: view.offsetX,
-        oy: view.offsetY,
+    useEffect(() => {
+      const onResize = () => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        paint(canvas, imgRef.current, {
+          imageWidth,
+          imageHeight,
+          annotation,
+          scale,
+          draftPoints,
+          hover,
+          scaleDraft,
+          tool,
+          view,
+        });
       };
-      return;
+      window.addEventListener("resize", onResize);
+      return () => window.removeEventListener("resize", onResize);
+    }, [
+      annotation,
+      draftPoints,
+      hover,
+      imageHeight,
+      imageWidth,
+      scale,
+      scaleDraft,
+      tool,
+      view,
+    ]);
+
+    // 停用滾輪／觸控板縮放（僅擋事件，不改 zoom，避免飄移）
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const onWheel = (e: WheelEvent) => {
+        e.preventDefault();
+      };
+      canvas.addEventListener("wheel", onWheel, { passive: false });
+      return () => canvas.removeEventListener("wheel", onWheel);
+    }, []);
+
+    function commitWall(points: Point[], kind: "interior" | "exterior") {
+      if (points.length < 2) return;
+      const wall: WallSegment = {
+        id: newId(),
+        kind,
+        points,
+        heightM: wallHeightM,
+        draft: false,
+      };
+      onAnnotationChange({
+        ...annotation,
+        walls: [...annotation.walls, wall],
+        updatedAt: Date.now(),
+      });
     }
 
-    const pt = canvasToImage(e.clientX, e.clientY, canvas, view);
+    function commitFloor(points: Point[]) {
+      if (points.length < 3) return;
+      const floor: FloorPolygon = {
+        id: newId(),
+        points,
+        draft: false,
+      };
+      onAnnotationChange({
+        ...annotation,
+        floors: [...annotation.floors, floor],
+        updatedAt: Date.now(),
+      });
+    }
 
-    if (tool === "scale") {
-      if (!scaleDraft) {
-        setScaleDraft(pt);
-      } else {
-        const px = distancePx(scaleDraft, pt);
-        if (px < 2) return;
-        const raw = window.prompt("這段線的實際長度（公尺）？", "1");
-        const meters = Number(raw);
-        if (Number.isFinite(meters) && meters > 0) {
-          onScaleChange({ p1: scaleDraft, p2: pt, realMeters: meters });
-        }
-        setScaleDraft(null);
+    function finishDraft(points = draftPoints, currentTool = tool) {
+      if (currentTool === "interiorWall") {
+        commitWall(points, "interior");
+        setDraftPoints([]);
+      } else if (currentTool === "exteriorWall") {
+        commitWall(points, "exterior");
+        setDraftPoints([]);
+      } else if (currentTool === "floor") {
+        commitFloor(points);
+        setDraftPoints([]);
       }
-      return;
     }
 
-    if (tool === "interiorWall" || tool === "exteriorWall" || tool === "floor") {
-      setDraftPoints((prev) => [...prev, pt]);
-    }
-  };
+    useEffect(() => {
+      const onKey = (ev: KeyboardEvent) => {
+        if (ev.key === "Escape") {
+          setDraftPoints([]);
+          setScaleDraft(null);
+        }
+        if (ev.key === "Enter") {
+          finishDraft(draftPoints, tool);
+        }
+      };
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- 綁定最新 draft／tool
+    }, [annotation, draftPoints, tool, wallHeightM, onAnnotationChange]);
 
-  const onPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const start = panStart.current;
-    if (panning && start) {
-      // 先快取 start，避免 setView updater 延遲執行時 panStart 已被 pointerup 清空
-      const dx = e.clientX - start.x;
-      const dy = e.clientY - start.y;
-      const { ox, oy } = start;
-      setView((v) => ({
-        ...v,
-        offsetX: ox + dx,
-        offsetY: oy + dy,
-      }));
-      return;
-    }
-    setHover(canvasToImage(e.clientX, e.clientY, canvas, view));
-  };
+    const onPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      canvas.setPointerCapture(e.pointerId);
 
-  const onPointerUp = () => {
-    setPanning(false);
-    panStart.current = null;
-  };
+      if (tool === "pan" || e.button === 1 || e.altKey) {
+        setPanning(true);
+        panStart.current = {
+          x: e.clientX,
+          y: e.clientY,
+          ox: view.offsetX,
+          oy: view.offsetY,
+        };
+        return;
+      }
 
-  const onWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const factor = e.deltaY > 0 ? 0.9 : 1.1;
-    setView((v) => ({
-      ...v,
-      zoom: Math.min(4, Math.max(0.15, v.zoom * factor)),
-    }));
-  };
+      const pt = canvasToImage(e.clientX, e.clientY, canvas, view);
 
-  return (
-    <div className="relative h-full w-full overflow-hidden rounded-md border border-slate-300 bg-[#e8edf2]">
-      <canvas
-        ref={canvasRef}
-        className="h-full w-full touch-none"
-        style={{
-          cursor:
-            tool === "pan" || panning
-              ? "grab"
-              : tool === "select"
-                ? "default"
-                : "crosshair",
-        }}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onDoubleClick={() => finishDraft()}
-        onWheel={onWheel}
-      />
-      <div className="pointer-events-none absolute bottom-3 left-3 rounded bg-white/90 px-2 py-1 text-xs text-slate-700">
-        滾輪縮放 · Alt／中鍵平移 · Enter／雙擊完成 · Esc 取消
+      if (tool === "scale") {
+        if (!scaleDraft) {
+          setScaleDraft(pt);
+        } else {
+          const px = distancePx(scaleDraft, pt);
+          if (px < 2) return;
+          const raw = window.prompt("這段線的實際長度（公尺）？", "1");
+          const meters = Number(raw);
+          if (Number.isFinite(meters) && meters > 0) {
+            onScaleChange({ p1: scaleDraft, p2: pt, realMeters: meters });
+          }
+          setScaleDraft(null);
+        }
+        return;
+      }
+
+      if (tool === "interiorWall" || tool === "exteriorWall" || tool === "floor") {
+        setDraftPoints((prev) => [...prev, pt]);
+      }
+    };
+
+    const onPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const start = panStart.current;
+      if (panning && start) {
+        // 先快取 start，避免 setView updater 延遲執行時 panStart 已被 pointerup 清空
+        const dx = e.clientX - start.x;
+        const dy = e.clientY - start.y;
+        const { ox, oy } = start;
+        setView((v) => ({
+          ...v,
+          offsetX: ox + dx,
+          offsetY: oy + dy,
+        }));
+        return;
+      }
+      setHover(canvasToImage(e.clientX, e.clientY, canvas, view));
+    };
+
+    const onPointerUp = () => {
+      setPanning(false);
+      panStart.current = null;
+    };
+
+    return (
+      <div className="relative h-full w-full overflow-hidden rounded-md border border-slate-300 bg-[#e8edf2]">
+        <canvas
+          ref={canvasRef}
+          className="h-full w-full touch-none"
+          style={{
+            cursor:
+              tool === "pan" || panning
+                ? "grab"
+                : tool === "select"
+                  ? "default"
+                  : "crosshair",
+          }}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onDoubleClick={() => finishDraft()}
+        />
+        <div className="pointer-events-none absolute bottom-3 left-3 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-900 shadow-sm">
+          請用工具列 ＋／－ 縮放 · Alt／中鍵平移 · Enter／雙擊完成 · Esc 取消
+        </div>
       </div>
-    </div>
-  );
-}
+    );
+  },
+);

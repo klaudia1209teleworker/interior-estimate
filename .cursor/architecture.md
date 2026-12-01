@@ -1,10 +1,12 @@
 # 架構草案
 
-最後更新：2026-12-01（Asia/Taipei）
+最後更新：2026-12-01（Asia/Taipei；工具列對比＋按鈕縮放）
 
 ## Canvas 互動備註（AnnotationCanvas）
 
 - 平移：`pointerdown`（tool=pan／中鍵／Alt）寫入 `panStart` ref（含當下 `offsetX`／`offsetY`）；`pointermove` **先快取** `panStart.current` 再算位移，避免 `setView` updater 延遲時 ref 已被 `pointerup` 清空而讀到 null。
+- **縮放**：**停用**滑鼠滾輪／觸控板縮放（`wheel` `preventDefault`，避免飄移）；改由工具列 **＋／－／重設**（`AnnotationCanvasHandle`）以**畫布中心**為錨點調整 `zoom`＋`offset`（錨點下影像座標不變）。重設還原載入時適配視圖。
+- **工具列對比**：標註工具列置於白底列；工具鈕與次要／outline（本機啟發式、重新載入、＋－重設）皆為**白底／淺底＋深字**高對比；選中為 teal 實心。圖面資訊列（「圖面：A3…」）與提示為**白底／淺底深字**，避免深底深字。
 
 ## 技術棧（已確認）
 
