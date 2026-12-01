@@ -5,12 +5,10 @@ import { useMemo, useState } from "react";
 import { AnnotationCanvas } from "@/components/AnnotationCanvas";
 import { AreaSummaryPanel } from "@/components/AreaSummaryPanel";
 import { UploadPanel } from "@/components/UploadPanel";
-import {
-  BudgetPanel,
-  ConstructionPanel,
-  GanttPanel,
-  PaymentPanel,
-} from "@/components/WorkBudgetPanels";
+import { BudgetPanel } from "@/components/BudgetPanel";
+import { ConstructionPanel } from "@/components/ConstructionPanel";
+import { GanttPanel } from "@/components/GanttPanel";
+import { PaymentPanel } from "@/components/PaymentPanel";
 import { useProjectWorkspace } from "@/hooks/useProjectWorkspace";
 import { runLocalAutoDraft } from "@/lib/auto-draft";
 import { loadHtmlImage } from "@/lib/pdf";
@@ -292,11 +290,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               />
             )}
             {tab === "budget" && (
-              <BudgetPanel
-                project={project}
-                summary={areaSummary}
-                onChange={(next) => void persistProject(next)}
-              />
+              <BudgetPanel project={project} summary={areaSummary} />
             )}
             {tab === "pay" && (
               <PaymentPanel
@@ -308,7 +302,6 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             {tab === "gantt" && (
               <GanttPanel
                 project={project}
-                summary={areaSummary}
                 onChange={(next) => void persistProject(next)}
               />
             )}

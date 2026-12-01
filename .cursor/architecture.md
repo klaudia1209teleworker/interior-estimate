@@ -24,20 +24,23 @@
 .cursor/           # 權威產品／MVP／架構規格
 src/
   app/             # App Router 頁面
-  components/      # UI（編輯器、面板）
-  lib/             # 型別、DB、面積、PDF、自動底稿
+  components/      # UI（編輯器、施工／預算／收款／甘特面板）
+  lib/             # 型別、DB、面積、work 計算、PDF、自動底稿
   hooks/           # 專案狀態 hook
 public/            # 靜態資源（含 sample-floorplan.pdf）
 ```
 
 ## 資料模型（IndexedDB）
 
-- `projects`：專案 meta（名稱、客戶、開工日…）
+- `projects`：專案 meta（名稱、客戶、開工日、`workItems`／`payments`／`schedule` 嵌套）
 - `floorPlans`：底圖 blob／頁碼／比例尺
 - `annotations`：牆段、地板多邊形、覆寫面積
-- `workItems`：施工項目（單價、工期天、連動面積類型）
-- `payments`：收款紀錄
-- `schedule`：甘特相關（開工、項目排程；MVP 可嵌在專案）
+
+施工／預算／甘特計算集中於 `src/lib/work.ts`：
+
+- 數量：`quantityOverride` 優先，否則依 `areaLink` 取面積彙總；`areaLink: "none"` 為固定數量
+- 應收＝各項 數量×單價；已收＝收款加總；未收＝應收−已收
+- 甘特：`startDate`＋`startOffsetDays`；總工期＝各項結束偏移的最大值（允許重疊）
 
 面積公式：
 
