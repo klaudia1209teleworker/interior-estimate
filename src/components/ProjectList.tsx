@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { ApiKeySettings } from "@/components/ApiKeySettings";
 import { createProject, deleteProject, listProjects } from "@/lib/db";
 import type { ProjectRecord } from "@/lib/types";
 
@@ -38,6 +39,8 @@ export function ProjectList() {
           本機上傳平面圖、自動底稿與人工標註面積，再串施工單價、預算、收款與單一專案甘特。資料存於瀏覽器 IndexedDB。
         </p>
       </header>
+
+      <ApiKeySettings />
 
       <div className="flex items-center gap-3">
         <button

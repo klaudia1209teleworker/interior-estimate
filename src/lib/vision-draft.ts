@@ -9,6 +9,7 @@ import type {
   Point,
   WallSegment,
 } from "./types";
+import { getStoredOpenAiApiKey } from "./openai-api-key";
 import { newId } from "./units";
 import type { AutoDraftResult } from "./auto-draft";
 
@@ -165,18 +166,32 @@ export interface VisionDraftRequestBody {
   imageWidth: number;
   imageHeight: number;
   wallHeightM: number;
+  /** 省略時自動讀取 localStorage 使用者 key */
+  apiKey?: string | null;
 }
 
 /** 呼叫本機 Next API → OpenAI Vision；成功回傳草稿 */
 export async function requestVisionDraft(
   body: VisionDraftRequestBody,
 ): Promise<AutoDraftResult> {
+  const userKey =
+    (body.apiKey !== undefined
+      ? body.apiKey?.trim() || null
+      : getStoredOpenAiApiKey()) ?? null;
+
   let res: Response;
   try {
     res = await fetch("/api/vision-draft", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({
+        imageDataUrl: body.imageDataUrl,
+        drawingMeta: body.drawingMeta,
+        imageWidth: body.imageWidth,
+        imageHeight: body.imageHeight,
+        wallHeightM: body.wallHeightM,
+        ...(userKey ? { apiKey: userKey } : {}),
+      }),
     });
   } catch {
     throw new VisionDraftError("NETWORK", "無法連線本機 Vision API");
@@ -200,7 +215,7 @@ export async function requestVisionDraft(
     const message =
       payload.error ??
       (code === "MISSING_API_KEY"
-        ? "尚未設定 OPENAI_API_KEY（請於專案根目錄建立 .env.local）"
+        ? "尚未設定 OpenAI API key（請於 App 設定輸入並儲存，或開發用 .env.local）"
         : "雲端 Vision 辨識失敗");
     throw new VisionDraftError(code, message);
   }

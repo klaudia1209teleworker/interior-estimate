@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { AnnotationCanvas } from "@/components/AnnotationCanvas";
+import { ApiKeySettings } from "@/components/ApiKeySettings";
 import { AreaSummaryPanel } from "@/components/AreaSummaryPanel";
 import { BudgetPanel } from "@/components/BudgetPanel";
 import { ConstructionPanel } from "@/components/ConstructionPanel";
@@ -156,8 +157,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
           if (e instanceof VisionDraftError) {
             fallbackReason =
               e.code === "MISSING_API_KEY"
-                ? "尚未設定 OPENAI_API_KEY（.env.local），改用本機啟發式。"
-                : `${e.message}，改用本機啟發式。`;
+                ? "尚未設定 OpenAI API key（請於頁首或首頁設定），改用本機啟發式（品質較弱）。"
+                : `${e.message}，改用本機啟發式（品質較弱）。`;
           } else {
             fallbackReason = "雲端 Vision 失敗，改用本機啟發式。";
           }
@@ -235,6 +236,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             }
           />
         </label>
+        <div className="basis-full sm:ml-auto sm:basis-auto">
+          <ApiKeySettings variant="compact" />
+        </div>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">

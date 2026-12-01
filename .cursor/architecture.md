@@ -1,6 +1,6 @@
 # 架構草案
 
-最後更新：2026-03-29（Asia/Taipei）
+最後更新：2026-12-01（Asia/Taipei）
 
 ## 技術棧（已確認）
 
@@ -10,7 +10,7 @@
 | UI | React 19 + Tailwind CSS 4 | 工具型繁中 UI |
 | 持久化 | Dexie（IndexedDB） | 全部本機；無後端 DB |
 | PDF | pdfjs-dist | 瀏覽器本機渲染頁面為 canvas／PNG |
-| 自動導入 | 雲端 Vision（OpenAI GPT-4o／相容）＋本機啟發式回退 | API key 僅 `.env.local`；經 `POST /api/vision-draft` |
+| 自動導入 | 雲端 Vision（OpenAI GPT-4o／相容）＋本機啟發式回退 | **優先使用者 localStorage key** → 其次 `.env.local`（代開發）；經 `POST /api/vision-draft`；啟發式為品質較弱備援 |
 | 託管 | 無（本機執行） | 可 push GitHub 備份；不 publish-app |
 
 ## 本機路徑與 Repo
@@ -22,12 +22,12 @@
 
 ```
 .cursor/           # 權威產品／MVP／架構規格
-.env.example       # OPENAI_API_KEY 範本（可提交）
-.env.local         # 本機金鑰（gitignore，勿提交）
+.env.example       # OPENAI_API_KEY 範本（可提交；僅代開發）
+.env.local         # 本機金鑰備援（gitignore，勿提交）
 src/
   app/             # App Router 頁面＋ api/vision-draft
-  components/      # UI（含 DrawingMetaPanel、編輯器、施工等）
-  lib/             # 型別、DB、drawing-meta、面積、work、PDF、auto-draft、vision-draft
+  components/      # UI（含 ApiKeySettings、DrawingMetaPanel、編輯器、施工等）
+  lib/             # 型別、DB、drawing-meta、面積、work、PDF、auto-draft、vision-draft、openai-api-key
   hooks/           # 專案狀態 hook
 public/            # 靜態資源（含 sample-floorplan.pdf）
 ```
@@ -57,15 +57,21 @@ public/            # 靜態資源（含 sample-floorplan.pdf）
 ## 自動導入原則
 
 1. **觸發**：確認圖面基本資料後自動執行；工具列「Vision 導入」可重跑；「本機啟發式」可強制不上傳。
-2. **雲端 Vision**：瀏覽器將底圖縮成 JPEG data URL（最大邊約 1280），連同紙幅／比例 POST 至本機 `/api/vision-draft`；伺服端以 `OPENAI_API_KEY`（可選 `OPENAI_MODEL`／`OPENAI_BASE_URL`）呼叫 Chat Completions＋`json_schema` 結構化輸出（相對座標 0–1 牆段／地板多邊形／可讀尺寸），再換算為像素座標草稿。
-3. **回退**：缺 key、網路／上游錯誤、解析失敗 → 本機 Canvas ImageData 啟發式（`runLocalAutoDraft`），並以繁中提示說明原因。
+2. **雲端 Vision**：瀏覽器將底圖縮成 JPEG data URL（最大邊約 1280），連同紙幅／比例與（若有）使用者 API key POST 至本機 `/api/vision-draft`；伺服端**優先 body.apiKey**，否則 `OPENAI_API_KEY`（可選 `OPENAI_MODEL`／`OPENAI_BASE_URL`）呼叫 Chat Completions＋`json_schema` 結構化輸出（相對座標 0–1 牆段／地板多邊形／可讀尺寸），再換算為像素座標草稿。
+3. **回退**：缺 key、網路／上游錯誤、解析失敗 → 本機 Canvas ImageData 啟發式（`runLocalAutoDraft`，**品質較弱**），並以繁中提示說明原因。
 4. 產出的牆段／地板為「草稿」狀態，須人工確認後才納入正式計算。
+
+## API key 來源（優先序）
+
+1. **最終使用者自備**：App UI（首頁完整設定／專案頁頂部精簡列）輸入 → `localStorage`（`interior-estimate:openai-api-key`）→ 請求時帶入 `apiKey`；可儲存／更換／清除。繁中提示用途與資安（僅存本機瀏覽器，不上 git）。
+2. **代開發備援**：`.env.local` 的 `OPENAI_API_KEY`（gitignore）。
+3. 兩者皆無 → `MISSING_API_KEY` → 回退本機啟發式。
 
 ## 環境變數
 
 | 變數 | 必填 | 說明 |
 |------|------|------|
-| `OPENAI_API_KEY` | Vision 時必填 | 僅寫入 `.env.local` |
+| `OPENAI_API_KEY` | 否（代開發備援） | 僅寫入 `.env.local`；正式路徑為使用者 UI key |
 | `OPENAI_MODEL` | 否 | 預設 `gpt-4o` |
 | `OPENAI_BASE_URL` | 否 | 預設 `https://api.openai.com/v1`；可接相容代理 |
 
@@ -73,4 +79,4 @@ public/            # 靜態資源（含 sample-floorplan.pdf）
 
 - 專案資料與 IndexedDB 不離開本機。
 - Vision 導入時，**縮圖**會經本機 API 送至設定的 Vision 供應商；勿在未同意時使用。
-- API key 不上 git；無帳號系統；無雲端託管儲存。
+- 使用者 API key 僅存瀏覽器 localStorage；請求期間經本機 API 轉送上游，**不寫入伺服器磁碟、不上 git**；無帳號系統；無雲端託管儲存。

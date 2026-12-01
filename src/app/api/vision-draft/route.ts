@@ -14,6 +14,8 @@ interface RequestBody {
   imageWidth?: number;
   imageHeight?: number;
   wallHeightM?: number;
+  /** 使用者自備 key（瀏覽器 localStorage）；優先於 .env.local */
+  apiKey?: string;
 }
 
 const FLOOR_PLAN_SCHEMA = {
@@ -92,19 +94,6 @@ function isDataUrlImage(s: string): boolean {
 }
 
 export async function POST(request: Request) {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) {
-    return NextResponse.json(
-      {
-        ok: false,
-        code: "MISSING_API_KEY",
-        error:
-          "尚未設定 OPENAI_API_KEY。請在專案根目錄建立 .env.local 後重啟 npm run dev。",
-      },
-      { status: 503 },
-    );
-  }
-
   let body: RequestBody;
   try {
     body = (await request.json()) as RequestBody;
@@ -121,7 +110,25 @@ export async function POST(request: Request) {
     imageWidth,
     imageHeight,
     wallHeightM = 2.8,
+    apiKey: bodyApiKey,
   } = body;
+
+  // 優先：使用者於 App UI 自備的 key；其次：開發用 .env.local
+  const apiKey =
+    (typeof bodyApiKey === "string" ? bodyApiKey.trim() : "") ||
+    process.env.OPENAI_API_KEY?.trim() ||
+    "";
+  if (!apiKey) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: "MISSING_API_KEY",
+        error:
+          "尚未設定 OpenAI API key。請於 App 首頁或專案頁「OpenAI API key」輸入並儲存（僅存本機瀏覽器），或於開發環境設定 .env.local。",
+      },
+      { status: 503 },
+    );
+  }
 
   if (
     !imageDataUrl ||
