@@ -16,9 +16,10 @@
 cd ~/Projects/interior-estimate
 npm install
 npm run dev
+# 若 3000 已被占用：npm run dev -- --port 3010
 ```
 
-瀏覽器開啟 [http://localhost:3000](http://localhost:3000)。
+瀏覽器開啟 [http://localhost:3000](http://localhost:3000)（或你指定的 port，本機驗證曾用 3010）。
 
 ## 快速體驗
 

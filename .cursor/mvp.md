@@ -29,11 +29,19 @@
 
 ## 驗收步驟（本回合至少）
 
-1. `cd ~/Projects/interior-estimate && npm run dev`
+1. `cd ~/Projects/interior-estimate && npm run dev`（port 衝突時加 `-- --port 3010`）
 2. 建立專案 → 上傳 `public/sample-floorplan.pdf` 或任意圖檔
 3. 選頁（若 PDF）→ 設定比例尺 → 畫牆／地板（或跑自動底稿後微調）
 4. 面積面板顯示 m²／坪
 5. 施工／預算／收款／甘特頁可開啟並寫入基本資料
+
+### 本回合驗證紀錄（2026-03-29 Asia/Taipei）
+
+- `npm run lint`：通過
+- `npm run build`：通過
+- `npm run dev -- --port 3010`：首頁可開（本機 3000 已被其他服務占用）
+- Repo：https://github.com/klaudia1209teleworker/interior-estimate （private）
+- PR：https://github.com/klaudia1209teleworker/interior-estimate/pull/1
 
 ## 非目標（本回合）
 
