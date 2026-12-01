@@ -30,11 +30,11 @@ export function GanttPanel({ project, onChange }: Props) {
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-200">單一專案甘特</h2>
+        <h2 className="text-sm font-semibold text-slate-800">單一專案甘特</h2>
         <div className="flex gap-1">
           <button
             type="button"
-            className="rounded border border-slate-600 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+            className="rounded border border-slate-300 px-2 py-1 text-[11px] text-slate-800 hover:bg-slate-100"
             onClick={() =>
               onChange({
                 ...project,
@@ -46,7 +46,7 @@ export function GanttPanel({ project, onChange }: Props) {
           </button>
           <button
             type="button"
-            className="rounded border border-slate-600 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+            className="rounded border border-slate-300 px-2 py-1 text-[11px] text-slate-800 hover:bg-slate-100"
             onClick={() =>
               onChange({
                 ...project,
@@ -62,11 +62,11 @@ export function GanttPanel({ project, onChange }: Props) {
         </div>
       </div>
 
-      <label className="block text-xs text-slate-400">
+      <label className="block text-xs text-slate-600">
         開工日
         <input
           type="date"
-          className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+          className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
           value={project.startDate}
           onChange={(e) =>
             onChange({ ...project, startDate: e.target.value })
@@ -75,13 +75,13 @@ export function GanttPanel({ project, onChange }: Props) {
       </label>
 
       <div className="grid grid-cols-2 gap-2 text-[11px]">
-        <div className="rounded border border-slate-700 bg-slate-900/50 px-2 py-2">
+        <div className="rounded border border-slate-300 bg-slate-50 px-2 py-2">
           <div className="text-slate-500">總工期</div>
-          <div className="mt-0.5 text-slate-100">{spanDays} 天</div>
+          <div className="mt-0.5 text-slate-900">{spanDays} 天</div>
         </div>
-        <div className="rounded border border-slate-700 bg-slate-900/50 px-2 py-2">
+        <div className="rounded border border-slate-300 bg-slate-50 px-2 py-2">
           <div className="text-slate-500">預計完工</div>
-          <div className="mt-0.5 tabular-nums text-slate-100">
+          <div className="mt-0.5 tabular-nums text-slate-900">
             {formatDateZh(endDate)}
           </div>
         </div>
@@ -112,7 +112,7 @@ export function GanttPanel({ project, onChange }: Props) {
             );
             return (
               <div key={row.workItemId} className="text-xs">
-                <div className="mb-1 flex flex-wrap items-baseline justify-between gap-1 text-slate-300">
+                <div className="mb-1 flex flex-wrap items-baseline justify-between gap-1 text-slate-700">
                   <span className="font-medium">{row.name}</span>
                   <span className="text-[10px] text-slate-500">
                     {formatDateZh(row.startDate)}
@@ -122,12 +122,12 @@ export function GanttPanel({ project, onChange }: Props) {
                     · {row.durationDays} 天
                   </span>
                 </div>
-                <div className="relative h-7 overflow-hidden rounded bg-slate-800">
+                <div className="relative h-7 overflow-hidden rounded bg-slate-200">
                   {/* 刻度線 */}
                   {ticks.map((d) => (
                     <div
                       key={`g-${row.workItemId}-${d}`}
-                      className="absolute top-0 h-full w-px bg-slate-700/60"
+                      className="absolute top-0 h-full w-px bg-slate-300"
                       style={{ left: `${(d / spanDays) * 100}%` }}
                     />
                   ))}
@@ -142,7 +142,7 @@ export function GanttPanel({ project, onChange }: Props) {
                   <input
                     type="number"
                     min={0}
-                    className="w-20 rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-slate-100"
+                    className="w-20 rounded border border-slate-300 bg-white px-1 py-0.5 text-slate-900"
                     value={row.startOffsetDays}
                     onChange={(e) => {
                       const startOffsetDays = Math.max(

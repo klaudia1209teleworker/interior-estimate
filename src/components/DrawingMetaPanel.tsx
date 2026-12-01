@@ -49,29 +49,29 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
   return (
     <section className="space-y-3">
       <div className="flex items-start justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-200">圖面基本資料</h2>
+        <h2 className="text-sm font-semibold text-slate-800">圖面基本資料</h2>
         {complete ? (
-          <span className="rounded bg-teal-900/60 px-1.5 py-0.5 text-[10px] text-teal-200">
+          <span className="rounded bg-teal-100 px-1.5 py-0.5 text-[10px] text-teal-700">
             已填
           </span>
         ) : (
-          <span className="rounded bg-amber-900/50 px-1.5 py-0.5 text-[10px] text-amber-200">
+          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800">
             標註前必填
           </span>
         )}
       </div>
 
       {!complete && (
-        <p className="rounded border border-amber-800/50 bg-amber-950/40 px-2 py-1.5 text-[11px] text-amber-100">
+        <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
           請先設定紙幅與繪圖比例，系統會換算實際尺寸；確認後會自動嘗試 Vision
           導入（可微調），亦可手動標註。手動比例尺可稍後校正。
         </p>
       )}
 
-      <label className="block text-xs text-slate-400">
+      <label className="block text-xs text-slate-600">
         紙幅
         <select
-          className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100"
+          className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-slate-900"
           value={draft.paperSize}
           onChange={(e) =>
             setDraft((d) => ({
@@ -90,12 +90,12 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
 
       {draft.paperSize === "custom" && (
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-xs text-slate-400">
+          <label className="text-xs text-slate-600">
             寬（mm）
             <input
               type="number"
               min={1}
-              className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
               value={draft.customWidthMm ?? ""}
               onChange={(e) =>
                 setDraft((d) => ({
@@ -105,12 +105,12 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
               }
             />
           </label>
-          <label className="text-xs text-slate-400">
+          <label className="text-xs text-slate-600">
             高（mm）
             <input
               type="number"
               min={1}
-              className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+              className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
               value={draft.customHeightMm ?? ""}
               onChange={(e) =>
                 setDraft((d) => ({
@@ -123,10 +123,10 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
         </div>
       )}
 
-      <label className="block text-xs text-slate-400">
+      <label className="block text-xs text-slate-600">
         方向
         <select
-          className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100"
+          className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-slate-900"
           value={draft.orientation}
           onChange={(e) =>
             setDraft((d) => ({
@@ -141,7 +141,7 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
       </label>
 
       <div className="space-y-1.5">
-        <div className="text-xs text-slate-400">繪圖比例</div>
+        <div className="text-xs text-slate-600">繪圖比例</div>
         <div className="flex flex-wrap gap-1">
           {SCALE_PRESETS.map((n) => (
             <button
@@ -150,7 +150,7 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
               className={`rounded px-2 py-1 text-[11px] ${
                 !customScale && draft.scaleDenominator === n
                   ? "bg-teal-700 text-white"
-                  : "border border-slate-700 text-slate-300 hover:bg-slate-800"
+                  : "border border-slate-300 text-slate-700 hover:bg-slate-100"
               }`}
               onClick={() => {
                 setCustomScale(false);
@@ -165,7 +165,7 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
             className={`rounded px-2 py-1 text-[11px] ${
               customScale
                 ? "bg-teal-700 text-white"
-                : "border border-slate-700 text-slate-300 hover:bg-slate-800"
+                : "border border-slate-300 text-slate-700 hover:bg-slate-100"
             }`}
             onClick={() => setCustomScale(true)}
           >
@@ -173,12 +173,12 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
           </button>
         </div>
         {customScale && (
-          <label className="flex items-center gap-2 text-xs text-slate-400">
+          <label className="flex items-center gap-2 text-xs text-slate-600">
             1:
             <input
               type="number"
               min={1}
-              className="w-24 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+              className="w-24 rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
               value={draft.scaleDenominator || ""}
               onChange={(e) =>
                 setDraft((d) => ({
@@ -192,9 +192,9 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
       </div>
 
       {extent && (
-        <p className="text-[11px] text-slate-400">
+        <p className="text-[11px] text-slate-600">
           依紙幅＋比例，整張圖約對應實際{" "}
-          <span className="tabular-nums text-slate-200">
+          <span className="tabular-nums text-slate-800">
             {extent.widthM.toFixed(2)} × {extent.heightM.toFixed(2)} m
           </span>
           {floorPlan.pageWidth && floorPlan.pageHeight ? (
@@ -214,7 +214,7 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
       >
         {complete ? "更新並重新 Vision 導入" : "確認並 Vision 導入"}
       </button>
-      {message && <p className="text-[11px] text-teal-300/90">{message}</p>}
+      {message && <p className="text-[11px] text-teal-700">{message}</p>}
     </section>
   );
 }

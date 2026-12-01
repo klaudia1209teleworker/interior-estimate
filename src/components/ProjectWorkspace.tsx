@@ -71,7 +71,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
 
   if (loading) {
     return (
-      <div className="flex flex-1 items-center justify-center text-slate-400">
+      <div className="flex flex-1 items-center justify-center text-slate-600">
         載入中…
       </div>
     );
@@ -79,9 +79,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
 
   if (error || !project) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-slate-300">
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-slate-700">
         <p>{error ?? "找不到專案"}</p>
-        <Link href="/" className="text-teal-400 underline">
+        <Link href="/" className="text-teal-700 underline">
           回到列表
         </Link>
       </div>
@@ -202,31 +202,31 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex flex-wrap items-center gap-3 border-b border-slate-800 bg-slate-950/80 px-4 py-3">
-        <Link href="/" className="text-sm text-slate-400 hover:text-teal-300">
+      <header className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-3">
+        <Link href="/" className="text-sm text-slate-600 hover:text-teal-700">
           ← 專案列表
         </Link>
         <input
-          className="min-w-[12rem] flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-base font-semibold text-slate-50"
+          className="min-w-[12rem] flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-base font-semibold text-slate-900"
           value={project.name}
           onChange={(e) =>
             void persistProject({ ...project, name: e.target.value })
           }
         />
         <input
-          className="w-40 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-200"
+          className="w-40 rounded border border-slate-300 bg-white px-2 py-1 text-sm text-slate-800"
           placeholder="客戶"
           value={project.clientName}
           onChange={(e) =>
             void persistProject({ ...project, clientName: e.target.value })
           }
         />
-        <label className="flex items-center gap-1 text-xs text-slate-400">
+        <label className="flex items-center gap-1 text-xs text-slate-600">
           牆高 m
           <input
             type="number"
             step="0.1"
-            className="w-16 rounded border border-slate-700 bg-slate-900 px-1 py-1 text-slate-100"
+            className="w-16 rounded border border-slate-300 bg-white px-1 py-1 text-slate-900"
             value={project.defaultWallHeightM}
             onChange={(e) =>
               void persistProject({
@@ -257,7 +257,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                   className={`rounded px-2.5 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
                     tool === t.id
                       ? "bg-teal-700 text-white"
-                      : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                      : "bg-slate-200 text-slate-700 hover:bg-slate-300"
                   }`}
                   onClick={() => selectTool(t.id)}
                 >
@@ -268,7 +268,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             <button
               type="button"
               disabled={autoBusy || !pageImageUrl || !canAnnotate}
-              className="rounded border border-sky-700/70 bg-sky-950/50 px-2.5 py-1.5 text-xs text-sky-100 hover:bg-sky-900/60 disabled:opacity-40"
+              className="rounded border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs text-sky-900 hover:bg-sky-100 disabled:opacity-40"
               title="優先雲端 Vision；缺 key 或失敗時回退本機啟發式"
               onClick={() => void runAutoImport("vision")}
             >
@@ -277,7 +277,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             <button
               type="button"
               disabled={autoBusy || !pageImageUrl || !canAnnotate}
-              className="rounded border border-slate-600 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+              className="rounded border border-slate-300 px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-100 disabled:opacity-40"
               title="僅本機啟發式，不上傳圖面"
               onClick={() => void runAutoImport("local")}
             >
@@ -285,26 +285,26 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             </button>
             <button
               type="button"
-              className="rounded border border-slate-600 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+              className="rounded border border-slate-300 px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-100"
               onClick={() => void reload()}
             >
               重新載入
             </button>
           </div>
           {floorPlan?.pageImageBlob && !metaReady && (
-            <p className="rounded border border-amber-800/50 bg-amber-950/40 px-2 py-1.5 text-xs text-amber-100">
+            <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-900">
               已上傳底圖。請先於右側填寫並確認「圖面基本資料」（紙幅、繪圖比例），確認後會自動嘗試 Vision
               導入，亦可手動標註。
             </p>
           )}
           {metaReady && floorPlan?.drawingMeta && (
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-slate-600">
               圖面：{describeDrawingMeta(floorPlan.drawingMeta)}
               {scaleSource === "manual" ? " · 目前以手動比例尺覆寫" : ""}
             </p>
           )}
           {autoMsg && (
-            <p className="text-xs text-sky-200/90">{autoMsg}</p>
+            <p className="text-xs text-sky-800">{autoMsg}</p>
           )}
           <div className="min-h-0 flex-1">
             {annotation ? (
@@ -326,15 +326,15 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 }}
               />
             ) : (
-              <div className="flex h-full items-center justify-center rounded-md border border-dashed border-slate-700 text-sm text-slate-500">
+              <div className="flex h-full items-center justify-center rounded-md border border-dashed border-slate-300 text-sm text-slate-500">
                 請先於右側上傳平面圖
               </div>
             )}
           </div>
         </main>
 
-        <aside className="flex w-full shrink-0 flex-col border-t border-slate-800 bg-slate-950 lg:w-80 lg:border-l lg:border-t-0">
-          <nav className="flex flex-wrap gap-1 border-b border-slate-800 p-2">
+        <aside className="flex w-full shrink-0 flex-col border-t border-slate-200 bg-white lg:w-80 lg:border-l lg:border-t-0">
+          <nav className="flex flex-wrap gap-1 border-b border-slate-200 p-2">
             {(
               [
                 ["plan", "底圖／面積"],
@@ -349,8 +349,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 type="button"
                 className={`rounded px-2 py-1 text-[11px] ${
                   tab === id
-                    ? "bg-slate-100 text-slate-900"
-                    : "text-slate-400 hover:bg-slate-800"
+                    ? "bg-teal-700 text-white"
+                    : "text-slate-600 hover:bg-slate-100"
                 }`}
                 onClick={() => setTab(id)}
               >

@@ -53,7 +53,7 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-200">施工項目</h2>
+        <h2 className="text-sm font-semibold text-slate-800">施工項目</h2>
         <button
           type="button"
           className="rounded bg-teal-800 px-2 py-1 text-xs text-teal-50 hover:bg-teal-700"
@@ -79,7 +79,7 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
           <button
             key={p.name}
             type="button"
-            className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-400 hover:border-teal-700 hover:text-teal-200"
+            className="rounded border border-slate-300 px-1.5 py-0.5 text-[10px] text-slate-600 hover:border-teal-700 hover:text-teal-700"
             onClick={() => commit([...items, { ...p, id: newId() }])}
             title="插入常用項目模板"
           >
@@ -89,7 +89,7 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
       </div>
 
       {!summary && (
-        <p className="rounded border border-amber-800/40 bg-amber-950/30 px-2 py-1.5 text-[11px] text-amber-100/90">
+        <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
           尚未有面積彙總時，面積連動數量為 0；可改用「固定數量」或先完成標註／比例尺。
         </p>
       )}
@@ -108,14 +108,14 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
             return (
               <li
                 key={item.id}
-                className="rounded border border-slate-700 bg-slate-900/40 p-2.5 text-xs"
+                className="rounded border border-slate-300 bg-white p-2.5 text-xs"
               >
                 <div className="mb-2 flex items-start gap-2">
                   <span className="mt-1.5 w-5 shrink-0 text-center text-slate-500">
                     {index + 1}
                   </span>
                   <input
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
+                    className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900"
                     value={item.name}
                     onChange={(e) =>
                       commit(patchItem(items, item.id, { name: e.target.value }))
@@ -125,12 +125,12 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="text-slate-400">
+                  <label className="text-slate-600">
                     單價（TWD）
                     <input
                       type="number"
                       min={0}
-                      className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+                      className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
                       value={item.unitPrice}
                       onChange={(e) =>
                         commit(
@@ -141,12 +141,12 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                       }
                     />
                   </label>
-                  <label className="text-slate-400">
+                  <label className="text-slate-600">
                     工期（天）
                     <input
                       type="number"
                       min={0}
-                      className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+                      className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
                       value={item.durationDays}
                       onChange={(e) =>
                         commit(
@@ -161,10 +161,10 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                     />
                   </label>
 
-                  <label className="col-span-2 text-slate-400">
+                  <label className="col-span-2 text-slate-600">
                     數量來源
                     <select
-                      className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+                      className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
                       value={selectValue}
                       onChange={(e) => {
                         const v = e.target.value;
@@ -198,13 +198,13 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                   </label>
 
                   {fixed ? (
-                    <label className="col-span-2 text-slate-400">
+                    <label className="col-span-2 text-slate-600">
                       固定數量
                       <input
                         type="number"
                         min={0}
                         step="0.01"
-                        className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+                        className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
                         value={item.quantityOverride ?? 0}
                         onChange={(e) =>
                           commit(
@@ -220,14 +220,14 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                       />
                     </label>
                   ) : (
-                    <div className="col-span-2 rounded border border-slate-800 bg-slate-950/60 px-2 py-1.5 text-slate-300">
+                    <div className="col-span-2 rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-slate-700">
                       連動數量：{" "}
-                      <span className="tabular-nums text-slate-100">
+                      <span className="tabular-nums text-slate-900">
                         {qty.toFixed(2)} {workUnitLabel(item)}
                       </span>
                       <button
                         type="button"
-                        className="ml-2 text-[10px] text-teal-300 underline"
+                        className="ml-2 text-[10px] text-teal-700 underline"
                         onClick={() =>
                           commit(
                             patchItem(items, item.id, {
@@ -241,10 +241,10 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                     </div>
                   )}
 
-                  <label className="col-span-2 text-slate-400">
+                  <label className="col-span-2 text-slate-600">
                     備註
                     <input
-                      className="mt-0.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+                      className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
                       value={item.note ?? ""}
                       onChange={(e) =>
                         commit(
@@ -256,10 +256,10 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                   </label>
                 </div>
 
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2 text-slate-400">
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2 text-slate-600">
                   <span>
                     小計{" "}
-                    <span className="tabular-nums text-teal-200">
+                    <span className="tabular-nums text-teal-700">
                       {formatTwd(workSubtotal(item, summary))}
                     </span>
                     {item.quantityOverride != null &&
@@ -282,7 +282,7 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      className="disabled:opacity-30 hover:text-slate-200"
+                      className="disabled:opacity-30 hover:text-slate-900"
                       disabled={index === 0}
                       onClick={() => move(item.id, -1)}
                     >
@@ -290,7 +290,7 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                     </button>
                     <button
                       type="button"
-                      className="disabled:opacity-30 hover:text-slate-200"
+                      className="disabled:opacity-30 hover:text-slate-900"
                       disabled={index === items.length - 1}
                       onClick={() => move(item.id, 1)}
                     >
@@ -298,7 +298,7 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                     </button>
                     <button
                       type="button"
-                      className="hover:text-slate-200"
+                      className="hover:text-slate-900"
                       onClick={() =>
                         commit([
                           ...items,
@@ -314,7 +314,7 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                     </button>
                     <button
                       type="button"
-                      className="text-rose-300 hover:underline"
+                      className="text-rose-600 hover:underline"
                       onClick={() =>
                         commit(items.filter((it) => it.id !== item.id))
                       }

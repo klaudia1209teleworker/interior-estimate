@@ -11,7 +11,7 @@
 | 層 | 選擇 | 備註 |
 |----|------|------|
 | 框架 | Next.js App Router + TypeScript | 本機 `npm run dev`；未啟用 Cache Components（本機 IndexedDB SPA） |
-| UI | React 19 + Tailwind CSS 4 | 工具型繁中 UI |
+| UI | React 19 + Tailwind CSS 4 | 工具型繁中 UI；**淺色主題**（冷灰底 `#e8edf2`、白面板、深字 `#0f172a`、teal 強調；避免紫白／奶油 terracotta） |
 | 持久化 | Dexie（IndexedDB） | 全部本機；無後端 DB |
 | PDF | pdfjs-dist | 瀏覽器本機渲染頁面為 canvas／PNG |
 | 自動導入 | 雲端 Vision（OpenAI GPT-4o／相容）＋本機啟發式回退 | **優先使用者 localStorage key** → 其次 `.env.local`（代開發）；經 `POST /api/vision-draft`；啟發式為品質較弱備援 |

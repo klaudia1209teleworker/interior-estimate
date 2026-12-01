@@ -19,7 +19,7 @@ export default function ProjectPage({
     <main className="flex min-h-screen flex-1 flex-col">
       <Suspense
         fallback={
-          <div className="flex flex-1 items-center justify-center text-slate-400">
+          <div className="flex flex-1 items-center justify-center text-slate-600">
             載入專案…
           </div>
         }

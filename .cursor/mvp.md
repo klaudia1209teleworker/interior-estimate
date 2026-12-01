@@ -46,6 +46,7 @@
 - 雲端 Vision 導入：確認後自動／按鈕觸發；缺 key 回退啟發式；規格與 README 已更新；追加 PR #1
 - 使用者自備 API key：UI 輸入／儲存／清除；Vision 優先 localStorage → `.env.local`；啟發式為品質較弱備援；`.cursor`／README 已回寫；追加 PR #1
 - **Canvas 平移 panStart null（本回合，Asia/Taipei）**：`AnnotationCanvas` `onPointerMove` 在 `setView` updater 前快取 `panStart`（避免 pointerup 清空後讀 `ox`／`oy`）；`npm run lint` 通過；追加 PR #1
+- **淺色主題（本回合，Asia/Taipei）**：全域 tokens／`globals.css` 改淺色冷灰底＋白面板＋深字高對比；各頁面／面板 Tailwind 自深色 slate 改淺色；Canvas 底與標註描邊加深；避免紫白／奶油 terracotta；`npm run lint`／`build`；追加 PR #1
 
 ## 非目標（MVP）
 

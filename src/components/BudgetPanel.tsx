@@ -19,16 +19,16 @@ export function BudgetPanel({ project, summary }: Props) {
 
   return (
     <section className="space-y-3">
-      <h2 className="text-sm font-semibold text-slate-200">預算表</h2>
+      <h2 className="text-sm font-semibold text-slate-800">預算表</h2>
 
       {rows.length === 0 ? (
         <p className="text-xs text-slate-500">
           尚無施工項目。請先於「施工」分頁新增。
         </p>
       ) : (
-        <div className="overflow-x-auto rounded border border-slate-800">
-          <table className="w-full min-w-[20rem] text-left text-[11px] text-slate-300">
-            <thead className="bg-slate-900/80 text-slate-400">
+        <div className="overflow-x-auto rounded border border-slate-200">
+          <table className="w-full min-w-[20rem] text-left text-[11px] text-slate-700">
+            <thead className="bg-slate-50 text-slate-600">
               <tr>
                 <th className="px-2 py-1.5 font-medium">項目</th>
                 <th className="px-2 py-1.5 font-medium">來源</th>
@@ -40,14 +40,14 @@ export function BudgetPanel({ project, summary }: Props) {
             </thead>
             <tbody>
               {rows.map(({ item, qty, unit, sourceLabel, subtotal }) => (
-                <tr key={item.id} className="border-t border-slate-800">
+                <tr key={item.id} className="border-t border-slate-200">
                   <td className="px-2 py-1.5">
-                    <div className="text-slate-100">{item.name}</div>
+                    <div className="text-slate-900">{item.name}</div>
                     {item.note ? (
                       <div className="text-[10px] text-slate-500">{item.note}</div>
                     ) : null}
                   </td>
-                  <td className="px-2 py-1.5 text-slate-400">{sourceLabel}</td>
+                  <td className="px-2 py-1.5 text-slate-600">{sourceLabel}</td>
                   <td className="px-2 py-1.5 text-right tabular-nums">
                     {qty.toFixed(2)}
                     <span className="ml-0.5 text-slate-500">{unit}</span>
@@ -55,7 +55,7 @@ export function BudgetPanel({ project, summary }: Props) {
                   <td className="px-2 py-1.5 text-right tabular-nums">
                     {formatTwd(item.unitPrice)}
                   </td>
-                  <td className="px-2 py-1.5 text-right tabular-nums text-slate-100">
+                  <td className="px-2 py-1.5 text-right tabular-nums text-slate-900">
                     {formatTwd(subtotal)}
                   </td>
                   <td className="px-2 py-1.5 text-right tabular-nums">
@@ -65,14 +65,14 @@ export function BudgetPanel({ project, summary }: Props) {
               ))}
             </tbody>
             <tfoot>
-              <tr className="border-t border-slate-700 bg-slate-900/50">
-                <td className="px-2 py-2 font-medium text-slate-100" colSpan={4}>
+              <tr className="border-t border-slate-300 bg-slate-50">
+                <td className="px-2 py-2 font-medium text-slate-900" colSpan={4}>
                   合計
                 </td>
-                <td className="px-2 py-2 text-right tabular-nums font-medium text-teal-200">
+                <td className="px-2 py-2 text-right tabular-nums font-medium text-teal-700">
                   {formatTwd(receivable)}
                 </td>
-                <td className="px-2 py-2 text-right tabular-nums text-slate-400">
+                <td className="px-2 py-2 text-right tabular-nums text-slate-600">
                   Σ {totalDays} 天
                 </td>
               </tr>
@@ -81,16 +81,16 @@ export function BudgetPanel({ project, summary }: Props) {
         </div>
       )}
 
-      <div className="space-y-1.5 rounded border border-slate-700 bg-slate-900/50 p-3 text-sm">
-        <div className="flex justify-between text-slate-200">
+      <div className="space-y-1.5 rounded border border-slate-300 bg-slate-50 p-3 text-sm">
+        <div className="flex justify-between text-slate-800">
           <span>應收（預算合計）</span>
           <span className="tabular-nums">{formatTwd(receivable)}</span>
         </div>
-        <div className="flex justify-between text-slate-400">
+        <div className="flex justify-between text-slate-600">
           <span>已收</span>
           <span className="tabular-nums">{formatTwd(received)}</span>
         </div>
-        <div className="flex justify-between font-medium text-teal-300">
+        <div className="flex justify-between font-medium text-teal-700">
           <span>未收</span>
           <span className="tabular-nums">{formatTwd(unpaid)}</span>
         </div>

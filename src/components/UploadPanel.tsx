@@ -137,10 +137,10 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
 
   return (
     <section className="space-y-3">
-      <h2 className="text-sm font-semibold tracking-wide text-slate-200">
+      <h2 className="text-sm font-semibold tracking-wide text-slate-800">
         平面圖上傳
       </h2>
-      <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-md border border-dashed border-slate-600 bg-slate-900/50 px-3 py-6 text-center text-sm text-slate-300 hover:border-teal-600/60 hover:bg-slate-900">
+      <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-md border border-dashed border-slate-300 bg-slate-50 px-3 py-6 text-center text-sm text-slate-700 hover:border-teal-600/60 hover:bg-white">
         <span>{busy ? "處理中…" : "選擇 PDF 或圖片"}</span>
         <span className="text-xs text-slate-500">
           可使用 public/sample-floorplan.pdf 測試
@@ -160,13 +160,13 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
       {(pdfPages || floorPlan?.pageCount) &&
         (pdfPages ?? floorPlan?.pageCount ?? 0) > 1 && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-slate-400">頁碼</span>
+            <span className="text-slate-600">頁碼</span>
             <input
               type="number"
               min={1}
               max={pdfPages ?? floorPlan?.pageCount ?? 1}
               defaultValue={floorPlan?.page ?? 1}
-              className="w-20 rounded border border-slate-600 bg-slate-900 px-2 py-1 text-slate-100"
+              className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
               onBlur={(e) => {
                 const n = Number(e.target.value);
                 if (Number.isFinite(n)) void selectPage(n);
@@ -193,14 +193,14 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
         )}
 
       {floorPlan && (
-        <p className="truncate text-xs text-slate-400">
+        <p className="truncate text-xs text-slate-600">
           目前：{floorPlan.fileName}
           {floorPlan.mimeType === "application/pdf"
             ? ` · 第 ${floorPlan.page} 頁`
             : ""}
         </p>
       )}
-      {message && <p className="text-xs text-teal-300/90">{message}</p>}
+      {message && <p className="text-xs text-teal-700">{message}</p>}
     </section>
   );
 }

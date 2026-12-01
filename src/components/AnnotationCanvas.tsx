@@ -73,9 +73,9 @@ function paint(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
 
-  ctx.fillStyle = "#1c2128";
+  ctx.fillStyle = "#e8edf2";
   ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
+  ctx.strokeStyle = "rgba(100, 116, 139, 0.14)";
   ctx.lineWidth = 1;
   for (let x = 0; x < w; x += 24) {
     ctx.beginPath();
@@ -100,9 +100,9 @@ function paint(
   if (img) {
     ctx.drawImage(img, 0, 0, imageWidth, imageHeight);
   } else {
-    ctx.fillStyle = "#2a323c";
+    ctx.fillStyle = "#dbe3ea";
     ctx.fillRect(0, 0, imageWidth || 800, imageHeight || 600);
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = "#475569";
     ctx.font = "16px sans-serif";
     ctx.fillText("請先上傳平面圖", 24, 40);
   }
@@ -118,7 +118,7 @@ function paint(
       ? "rgba(34, 197, 94, 0.12)"
       : "rgba(34, 197, 94, 0.22)";
     ctx.fill();
-    ctx.strokeStyle = floor.draft ? "#86efac" : "#22c55e";
+    ctx.strokeStyle = floor.draft ? "#15803d" : "#166534";
     ctx.lineWidth = 2 / view.zoom;
     ctx.setLineDash(floor.draft ? [8 / view.zoom, 6 / view.zoom] : []);
     ctx.stroke();
@@ -134,11 +134,11 @@ function paint(
     ctx.strokeStyle =
       wall.kind === "exterior"
         ? wall.draft
-          ? "#fdba74"
-          : "#f97316"
+          ? "#c2410c"
+          : "#ea580c"
         : wall.draft
-          ? "#7dd3fc"
-          : "#0ea5e9";
+          ? "#0369a1"
+          : "#0284c7";
     ctx.lineWidth = (wall.kind === "exterior" ? 3.5 : 2.5) / view.zoom;
     ctx.setLineDash(wall.draft ? [6 / view.zoom, 4 / view.zoom] : []);
     ctx.lineCap = "round";
@@ -178,7 +178,7 @@ function paint(
     live.forEach((p, i) =>
       i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y),
     );
-    ctx.strokeStyle = "#f8fafc";
+    ctx.strokeStyle = "#0f172a";
     ctx.lineWidth = 2 / view.zoom;
     ctx.setLineDash([4 / view.zoom, 4 / view.zoom]);
     ctx.stroke();
@@ -449,7 +449,7 @@ export function AnnotationCanvas({
   };
 
   return (
-    <div className="relative h-full w-full overflow-hidden rounded-md border border-slate-700/80 bg-[#1c2128]">
+    <div className="relative h-full w-full overflow-hidden rounded-md border border-slate-300 bg-[#e8edf2]">
       <canvas
         ref={canvasRef}
         className="h-full w-full touch-none"
@@ -467,7 +467,7 @@ export function AnnotationCanvas({
         onDoubleClick={() => finishDraft()}
         onWheel={onWheel}
       />
-      <div className="pointer-events-none absolute bottom-3 left-3 rounded bg-slate-950/70 px-2 py-1 text-xs text-slate-300">
+      <div className="pointer-events-none absolute bottom-3 left-3 rounded bg-white/90 px-2 py-1 text-xs text-slate-700">
         滾輪縮放 · Alt／中鍵平移 · Enter／雙擊完成 · Esc 取消
       </div>
     </div>
