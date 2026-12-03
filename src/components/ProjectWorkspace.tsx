@@ -353,8 +353,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-3">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+      <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-3">
         <Link href="/" className="text-sm text-slate-600 hover:text-teal-700">
           ← 專案列表
         </Link>
@@ -390,9 +390,10 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
         </label>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <main className="flex min-h-[50vh] min-w-0 flex-1 flex-col gap-2 p-3">
-          <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-200 bg-white p-2">
+      {/* 左圖／右側欄：高度鎖定於視窗；僅右側 overflow-y 捲動，不帶動左圖 */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden p-3 max-lg:min-h-[42vh]">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-md border border-slate-200 bg-white p-2">
             {TOOLS.map((t) => {
               const locked = !canAnnotate && t.id !== "pan";
               return (
@@ -468,12 +469,12 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             </button>
           </div>
           {floorPlan?.pageImageBlob && !metaReady && (
-            <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950">
+            <p className="shrink-0 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950">
               已上傳底圖。請先於右側填寫並確認「圖面基本資料」（紙幅、繪圖比例），確認後會自動執行圖面辨識，亦可手動標註。
             </p>
           )}
           {metaReady && floorPlan?.drawingMeta && (
-            <p className="rounded border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-900">
+            <p className="shrink-0 rounded border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-900">
               圖面：{describeDrawingMeta(floorPlan.drawingMeta)}
               {scaleSource === "manual" ? " · 目前以手動比例尺覆寫" : ""}
               {floorPlan.mimeType === "application/pdf"
@@ -482,11 +483,11 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             </p>
           )}
           {autoMsg && (
-            <p className="rounded border border-sky-200 bg-sky-50 px-2 py-1.5 text-xs text-sky-950">
+            <p className="shrink-0 rounded border border-sky-200 bg-sky-50 px-2 py-1.5 text-xs text-sky-950">
               {autoMsg}
             </p>
           )}
-          <div className="min-h-0 flex-1">
+          <div className="relative min-h-0 flex-1 overflow-hidden">
             {annotation ? (
               <AnnotationCanvas
                 ref={canvasRef}
@@ -536,8 +537,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
           </div>
         </main>
 
-        <aside className="flex w-full shrink-0 flex-col border-t border-slate-200 bg-white lg:w-80 lg:border-l lg:border-t-0">
-          <nav className="flex flex-wrap gap-1 border-b border-slate-200 p-2">
+        <aside className="flex min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-slate-200 bg-white max-lg:max-h-[58vh] lg:w-80 lg:border-l lg:border-t-0">
+          <nav className="flex shrink-0 flex-wrap gap-1 border-b border-slate-200 p-2">
             {(
               [
                 ["plan", "底圖／面積"],
@@ -561,7 +562,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               </button>
             ))}
           </nav>
-          <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-3">
+          <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-3">
             {tab === "plan" && (
               <>
                 <UploadPanel
