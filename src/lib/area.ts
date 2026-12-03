@@ -27,8 +27,12 @@ const WALL_LOOP_SNAP_PX = 24;
 const ENDPOINT_JOIN_PX = 64;
 const WALL_LOOP_MAX_VERTICES = 48;
 const WALL_LOOP_SEARCH_STEPS = 24000;
-const WALL_LOOP_MAX_GROUPS = 16;
-const WALL_LOOP_MIN_AREA_PX2 = 800;
+/** 綠框上限：寧少勿碎 */
+const WALL_LOOP_MAX_GROUPS = 8;
+/** 絕對最小面積（px²） */
+const WALL_LOOP_MIN_AREA_PX2 = 2500;
+/** 相對牆線包圍盒面積下限（拒碎小環） */
+const WALL_LOOP_MIN_AREA_RATIO = 0.035;
 const POLY_IOU_MATCH = 0.42;
 
 export function distancePx(a: Point, b: Point): number {
@@ -635,6 +639,28 @@ export function closedPolygonsFromWalls(
   const content = walls.filter((w) => !w.alignGuide && w.points.length >= 2);
   if (content.length === 0) return [];
 
+  // 牆線包圍盒：碎環相對面積門檻
+  let contentMinX = Infinity;
+  let contentMinY = Infinity;
+  let contentMaxX = -Infinity;
+  let contentMaxY = -Infinity;
+  for (const w of content) {
+    for (const p of w.points) {
+      contentMinX = Math.min(contentMinX, p.x);
+      contentMinY = Math.min(contentMinY, p.y);
+      contentMaxX = Math.max(contentMaxX, p.x);
+      contentMaxY = Math.max(contentMaxY, p.y);
+    }
+  }
+  const contentArea = Math.max(
+    1,
+    (contentMaxX - contentMinX) * (contentMaxY - contentMinY),
+  );
+  const minLoopArea = Math.max(
+    WALL_LOOP_MIN_AREA_PX2,
+    contentArea * WALL_LOOP_MIN_AREA_RATIO,
+  );
+
   const candidates: { poly: Point[]; area: number; key: string }[] = [];
 
   // 單段已閉合折線
@@ -647,7 +673,7 @@ export function closedPolygonsFromWalls(
       distancePx(first, last) < 1e-6 ? w.points.slice(0, -1) : w.points.slice();
     if (poly.length < 3) continue;
     const area = polygonAreaPx2(poly);
-    if (area < WALL_LOOP_MIN_AREA_PX2) continue;
+    if (area < minLoopArea) continue;
     candidates.push({
       poly,
       area,
@@ -724,7 +750,7 @@ export function closedPolygonsFromWalls(
             seen.add(key);
             const poly = cur.path.map((k) => nodes.get(k)!);
             const area = polygonAreaPx2(poly);
-            if (area >= WALL_LOOP_MIN_AREA_PX2) {
+            if (area >= minLoopArea) {
               candidates.push({ poly, area, key });
             }
           }
@@ -741,11 +767,12 @@ export function closedPolygonsFromWalls(
     }
   }
 
-  // 小房間優先，避免被大外框 IoU 擋掉；外框若未重疊仍可留下
-  candidates.sort((a, b) => a.area - b.area);
+  // 先取較大環（減少碎綠框）；再以 IoU 去重，最後補中等房間
+  candidates.sort((a, b) => b.area - a.area);
   const picked: Point[][] = [];
   for (const c of candidates) {
     if (picked.length >= WALL_LOOP_MAX_GROUPS) break;
+    if (c.area < minLoopArea) continue;
     const overlaps = picked.some(
       (p) => polygonBBoxIoU(p, c.poly) >= POLY_IOU_MATCH,
     );
