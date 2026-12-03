@@ -13,6 +13,7 @@ interface Props {
   onClearDrafts: () => void;
   onClearManualScale?: () => void;
   draftCount: number;
+  lengthDecimals?: 2 | 3;
 }
 
 function Row({
@@ -21,12 +22,14 @@ function Row({
   ping,
   overridden,
   onOverride,
+  lengthDecimals = 2,
 }: {
   label: string;
   m2: number;
   ping: number;
   overridden: boolean;
   onOverride: (value: number | undefined) => void;
+  lengthDecimals?: 2 | 3;
 }) {
   return (
     <div className="grid grid-cols-[1fr_auto_auto] items-center gap-2 border-b border-slate-200 py-2 text-sm last:border-0">
@@ -37,8 +40,10 @@ function Row({
         )}
       </div>
       <div className="text-right tabular-nums text-slate-900">
-        {formatM2(m2)} m²
-        <div className="text-xs text-slate-600">{formatPing(ping)} 坪</div>
+        {formatM2(m2, lengthDecimals)} m²
+        <div className="text-xs text-slate-600">
+          {formatPing(ping, lengthDecimals)} 坪
+        </div>
       </div>
       <div className="flex flex-col gap-1">
         <button
@@ -47,7 +52,7 @@ function Row({
           onClick={() => {
             const raw = window.prompt(
               `${label} 面積覆寫（m²）`,
-              String(m2.toFixed(2)),
+              String(m2.toFixed(lengthDecimals)),
             );
             if (raw == null || raw.trim() === "") return;
             const n = Number(raw);
@@ -79,6 +84,7 @@ export function AreaSummaryPanel({
   onClearDrafts,
   onClearManualScale,
   draftCount,
+  lengthDecimals = 2,
 }: Props) {
   if (!annotation) {
     return (
@@ -94,7 +100,7 @@ export function AreaSummaryPanel({
       <h2 className="text-sm font-semibold text-slate-800">面積彙總</h2>
       {scaleSource === "none" && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
-          尚未完成圖面基本資料，面積暫為 0。請先填紙幅與繪圖比例。
+          尚未完成圖面基本資料，面積暫為 0。請先於「圖面基本資料」分頁填紙幅與繪圖比例。
         </p>
       )}
       {scaleSource === "drawingMeta" && (
@@ -142,6 +148,7 @@ export function AreaSummaryPanel({
             m2={summary.interiorWallM2}
             ping={summary.interiorWallPing}
             overridden={summary.usedOverrides.interiorWall}
+            lengthDecimals={lengthDecimals}
             onOverride={(v) =>
               onOverridesChange({ ...annotation.overrides, interiorWallM2: v })
             }
@@ -151,6 +158,7 @@ export function AreaSummaryPanel({
             m2={summary.exteriorWallM2}
             ping={summary.exteriorWallPing}
             overridden={summary.usedOverrides.exteriorWall}
+            lengthDecimals={lengthDecimals}
             onOverride={(v) =>
               onOverridesChange({ ...annotation.overrides, exteriorWallM2: v })
             }
@@ -160,6 +168,7 @@ export function AreaSummaryPanel({
             m2={summary.floorM2}
             ping={summary.floorPing}
             overridden={summary.usedOverrides.floor}
+            lengthDecimals={lengthDecimals}
             onOverride={(v) =>
               onOverridesChange({ ...annotation.overrides, floorM2: v })
             }

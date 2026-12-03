@@ -1,16 +1,21 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import {
   wallLengthM,
   wallScaledLengthM,
 } from "@/lib/area";
-import type { AnnotationRecord, WallSegment } from "@/lib/types";
+import type { AnnotationRecord, WallKind, WallSegment } from "@/lib/types";
 import { formatM2 } from "@/lib/units";
 
 interface Props {
   annotation: AnnotationRecord | null;
   metersPerPixel: number | null;
   selectedWallId: string | null;
+  /** 長度顯示小數位數（來自 drawingMeta） */
+  lengthDecimals?: 2 | 3;
+  canAdd?: boolean;
+  onAddWall?: (kind: WallKind) => void;
   onSelectWall: (id: string | null) => void;
   onWallsChange: (walls: WallSegment[]) => void;
 }
@@ -23,9 +28,21 @@ export function WallListPanel({
   annotation,
   metersPerPixel,
   selectedWallId,
+  lengthDecimals = 2,
+  canAdd = false,
+  onAddWall,
   onSelectWall,
   onWallsChange,
 }: Props) {
+  const fmt = (n: number) => formatM2(n, lengthDecimals);
+  const itemRefs = useRef<Map<string, HTMLLIElement>>(new Map());
+
+  useEffect(() => {
+    if (!selectedWallId) return;
+    const el = itemRefs.current.get(selectedWallId);
+    el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [selectedWallId]);
+
   if (!annotation) {
     return (
       <section>
@@ -35,16 +52,23 @@ export function WallListPanel({
     );
   }
 
-  const walls = annotation.walls.filter((w) => !w.alignGuide);
+  const ann = annotation;
+  const walls = ann.walls.filter((w) => !w.alignGuide);
 
+  /** 更新時保留對齊輔助線，勿只用內容牆覆寫整份 walls */
   function patchWall(id: string, patch: Partial<WallSegment>) {
     onWallsChange(
-      walls.map((w) => (w.id === id ? { ...w, ...patch } : w)),
+      ann.walls.map((w) => (w.id === id ? { ...w, ...patch } : w)),
     );
   }
 
+  function setKind(id: string, kind: WallKind) {
+    patchWall(id, { kind });
+    onSelectWall(id);
+  }
+
   function removeWall(id: string) {
-    onWallsChange(walls.filter((w) => w.id !== id));
+    onWallsChange(ann.walls.filter((w) => w.id !== id));
     if (selectedWallId === id) onSelectWall(null);
   }
 
@@ -52,8 +76,26 @@ export function WallListPanel({
     <section className="space-y-2">
       <h2 className="text-sm font-semibold text-slate-800">牆段長度</h2>
       <p className="text-[11px] leading-relaxed text-slate-600">
-        每段線皆有長度：預設依紙幅／比例尺推算，可手動覆寫（m）。面積＝確認長度×牆高加總。
+        可由此新增線條（出現在圖心，再拖到定位）；圖上點選會同步選中此處。可切換主牆（紅）／一般牆（藍）。
       </p>
+      <div className="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          disabled={!canAdd || !onAddWall}
+          className="rounded border border-red-700 bg-red-700 px-2 py-1 text-[11px] font-medium text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-40"
+          onClick={() => onAddWall?.("exterior")}
+        >
+          ＋ 新增主牆（紅）
+        </button>
+        <button
+          type="button"
+          disabled={!canAdd || !onAddWall}
+          className="rounded border border-blue-700 bg-blue-700 px-2 py-1 text-[11px] font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-40"
+          onClick={() => onAddWall?.("interior")}
+        >
+          ＋ 新增一般牆（藍）
+        </button>
+      </div>
       {metersPerPixel == null && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
           尚未有比例時僅能手動輸入長度；完成圖面基本資料或比例尺後可自動推算。
@@ -61,7 +103,7 @@ export function WallListPanel({
       )}
       {walls.length === 0 ? (
         <p className="text-xs text-slate-600">
-          尚無牆段。請用「主牆（紅）／一般牆（藍）」工具劃線。
+          尚無牆段。請按上方新增，或用工具列主牆／一般牆在圖上拖曳畫線。
         </p>
       ) : (
         <ul className="space-y-2">
@@ -75,9 +117,13 @@ export function WallListPanel({
             return (
               <li
                 key={w.id}
+                ref={(node) => {
+                  if (node) itemRefs.current.set(w.id, node);
+                  else itemRefs.current.delete(w.id);
+                }}
                 className={`rounded-md border px-2 py-2 ${
                   selected
-                    ? "border-teal-600 bg-teal-50"
+                    ? "border-teal-600 bg-teal-50 ring-1 ring-teal-600/30"
                     : "border-slate-200 bg-slate-50"
                 }`}
               >
@@ -89,7 +135,14 @@ export function WallListPanel({
                   }
                 >
                   <span className="text-xs font-semibold text-slate-900">
-                    {kindLabel(w.kind)} #{index + 1}
+                    <span
+                      className={
+                        w.kind === "exterior" ? "text-red-700" : "text-blue-700"
+                      }
+                    >
+                      {kindLabel(w.kind)}
+                    </span>{" "}
+                    #{index + 1}
                     {w.draft ? (
                       <span className="ml-1 font-normal text-sky-700">
                         （草稿）
@@ -100,10 +153,40 @@ export function WallListPanel({
                     {selected ? "收合" : "選取"}
                   </span>
                 </button>
+
+                <div
+                  className="mt-2 flex flex-wrap gap-1"
+                  role="group"
+                  aria-label="牆類型"
+                >
+                  <button
+                    type="button"
+                    className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                      w.kind === "exterior"
+                        ? "border-red-700 bg-red-700 text-white"
+                        : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+                    }`}
+                    onClick={() => setKind(w.id, "exterior")}
+                  >
+                    主牆（紅）
+                  </button>
+                  <button
+                    type="button"
+                    className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                      w.kind === "interior"
+                        ? "border-blue-700 bg-blue-700 text-white"
+                        : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
+                    }`}
+                    onClick={() => setKind(w.id, "interior")}
+                  >
+                    一般牆（藍）
+                  </button>
+                </div>
+
                 <div className="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5 text-xs">
                   <span className="text-slate-600">推算</span>
                   <span className="tabular-nums text-slate-800">
-                    {scaled != null ? `${formatM2(scaled)} m` : "—"}
+                    {scaled != null ? `${fmt(scaled)} m` : "—"}
                   </span>
                   <label className="text-slate-600" htmlFor={`len-${w.id}`}>
                     實際長度
@@ -113,11 +196,11 @@ export function WallListPanel({
                       id={`len-${w.id}`}
                       type="number"
                       min={0}
-                      step="0.01"
+                      step={lengthDecimals === 3 ? "0.001" : "0.01"}
                       inputMode="decimal"
                       className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 tabular-nums text-slate-900"
                       placeholder={
-                        scaled != null ? formatM2(scaled) : "公尺"
+                        scaled != null ? fmt(scaled) : "公尺"
                       }
                       value={
                         overridden
@@ -161,7 +244,7 @@ export function WallListPanel({
                   </div>
                   <span className="text-slate-600">面積</span>
                   <span className="tabular-nums text-slate-900">
-                    {area != null ? `${formatM2(area)} m²` : "—"}
+                    {area != null ? `${fmt(area)} m²` : "—"}
                     {overridden && (
                       <span className="ml-1 text-[10px] text-amber-700">
                         已覆寫長度

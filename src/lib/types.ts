@@ -40,6 +40,11 @@ export interface DrawingMeta {
   customHeightMm?: number;
   /** 繪圖比例分母：50 表示 1:50 */
   scaleDenominator: number;
+  /**
+   * 長度顯示小數位數（公尺）。預設 2；可改 3。
+   * 寫入 drawingMeta，套用牆長標籤／右側列表／面積相關顯示。
+   */
+  lengthDecimalPlaces?: 2 | 3;
   /** 使用者確認時間 */
   confirmedAt?: number;
 }

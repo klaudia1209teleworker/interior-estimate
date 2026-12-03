@@ -22,6 +22,7 @@ import { runLocalAutoDraft } from "@/lib/auto-draft";
 import {
   describeDrawingMeta,
   isDrawingMetaComplete,
+  resolveLengthDecimalPlaces,
   resolveScaleSource,
 } from "@/lib/drawing-meta";
 import {
@@ -31,10 +32,16 @@ import {
 } from "@/lib/page-align";
 import { PageImageCache } from "@/lib/page-images";
 import { loadHtmlImage } from "@/lib/pdf";
-import type { DrawingMeta, EditorTool, PageAlignment } from "@/lib/types";
+import type {
+  DrawingMeta,
+  EditorTool,
+  PageAlignment,
+  WallKind,
+} from "@/lib/types";
+import { newId } from "@/lib/units";
 
+/** 工具列不含平移：改 Space＋拖曳臨時平移 */
 const TOOLS: { id: EditorTool; label: string }[] = [
-  { id: "pan", label: "平移" },
   { id: "select", label: "選取" },
   { id: "scale", label: "比例尺" },
   { id: "exteriorWall", label: "主牆" },
@@ -50,7 +57,7 @@ const TOOLBAR_BTN_ACTIVE =
 const TOOLBAR_BTN_ACCENT =
   "rounded border border-sky-500 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-950 hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-40";
 
-type SideTab = "plan" | "work" | "budget" | "pay" | "gantt";
+type SideTab = "meta" | "plan" | "work" | "budget" | "pay" | "gantt";
 
 export function ProjectWorkspace({ projectId }: { projectId: string }) {
   const {
@@ -68,7 +75,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   } = useProjectWorkspace(projectId);
 
   const [tool, setTool] = useState<EditorTool>("select");
-  const [tab, setTab] = useState<SideTab>("plan");
+  /** 預設開「圖面基本資料」以便上傳／填比例 */
+  const [tab, setTab] = useState<SideTab>("meta");
   const [autoMsg, setAutoMsg] = useState<string | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);
   const [zoomPct, setZoomPct] = useState(100);
@@ -87,6 +95,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   const canAnnotate = Boolean(floorPlan?.pageImageBlob) && metaReady;
   const metersPerPixel = floorPlan ? resolveMetersPerPixel(floorPlan) : null;
   const coord = floorPlan ? resolveCoordSize(floorPlan) : null;
+  const lengthDecimals = resolveLengthDecimalPlaces(floorPlan?.drawingMeta);
 
   const draftCount = useMemo(() => {
     if (!annotation) return 0;
@@ -259,9 +268,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   }
 
   function selectTool(next: EditorTool) {
-    if (!canAnnotate && next !== "pan") {
-      setAutoMsg("請先於右側完成「圖面基本資料」（紙幅與繪圖比例）");
-      setTab("plan");
+    if (!canAnnotate) {
+      setAutoMsg("請先於右側「圖面基本資料」完成紙幅與繪圖比例");
+      setTab("meta");
       return;
     }
     if (alignMode) {
@@ -269,6 +278,43 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       setAlignGuideDraw(false);
     }
     setTool(next);
+  }
+
+  /** 右側備援：新增一段牆於圖心，選取後可拖到定位 */
+  function addWallFromPanel(kind: WallKind) {
+    if (!annotation || !canAnnotate) {
+      setAutoMsg("請先完成圖面基本資料後再新增牆線");
+      setTab("meta");
+      return;
+    }
+    const w = coord?.width ?? floorPlan?.pageWidth ?? 800;
+    const h = coord?.height ?? floorPlan?.pageHeight ?? 600;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const half = Math.max(48, Math.min(w, h) * 0.12);
+    const wall = {
+      id: newId(),
+      kind,
+      points: [
+        { x: cx - half, y: cy },
+        { x: cx + half, y: cy },
+      ],
+      heightM: project?.defaultWallHeightM ?? 2.8,
+      draft: false as const,
+    };
+    void persistAnnotation({
+      ...annotation,
+      walls: [...annotation.walls, wall],
+      updatedAt: Date.now(),
+    });
+    setSelectedWallId(wall.id);
+    setTool("select");
+    setTab("plan");
+    setAutoMsg(
+      kind === "exterior"
+        ? "已新增主牆（紅）：請在圖上拖移／拉端點調整位置"
+        : "已新增一般牆（藍）：請在圖上拖移／拉端點調整位置",
+    );
   }
 
   function clearAlignGuides() {
@@ -285,7 +331,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     const meta = metaOverride ?? floorPlan?.drawingMeta;
     if (!isDrawingMetaComplete(meta)) {
       setAutoMsg("請先完成圖面基本資料後再執行圖面辨識");
-      setTab("plan");
+      setTab("meta");
       return;
     }
     const size = floorPlan ? resolveCoordSize(floorPlan) : null;
@@ -395,7 +441,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
         <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden p-3 max-lg:min-h-[42vh]">
           <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-md border border-slate-200 bg-white p-2">
             {TOOLS.map((t) => {
-              const locked = !canAnnotate && t.id !== "pan";
+              const locked = !canAnnotate;
               return (
                 <button
                   key={t.id}
@@ -411,6 +457,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 </button>
               );
             })}
+            <span className="hidden text-[10px] text-slate-500 sm:inline">
+              Space＋拖曳平移
+            </span>
             <span
               className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:inline-block"
               aria-hidden
@@ -470,7 +519,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
           </div>
           {floorPlan?.pageImageBlob && !metaReady && (
             <p className="shrink-0 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950">
-              已上傳底圖。請先於右側填寫並確認「圖面基本資料」（紙幅、繪圖比例），確認後會自動執行圖面辨識，亦可手動標註。
+              已上傳底圖。請先於右側「圖面基本資料」分頁填寫並確認紙幅、繪圖比例與設定值，確認後會自動圖面辨識，亦可手動標註。
             </p>
           )}
           {metaReady && floorPlan?.drawingMeta && (
@@ -487,53 +536,61 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               {autoMsg}
             </p>
           )}
-          <div className="relative min-h-0 flex-1 overflow-hidden">
-            {annotation ? (
-              <AnnotationCanvas
-                ref={canvasRef}
-                imageUrl={pageImageUrl}
-                pageNativeWidth={floorPlan?.pageWidth ?? 800}
-                pageNativeHeight={floorPlan?.pageHeight ?? 600}
-                imageWidth={coord?.width ?? floorPlan?.pageWidth ?? 800}
-                imageHeight={coord?.height ?? floorPlan?.pageHeight ?? 600}
-                pageAlignment={activeAlignment}
-                overlayImages={overlayImages}
-                alignMode={alignMode}
-                onAlignDraftChange={(next) => setAlignDraft(next)}
-                alignGuideDraw={alignGuideDraw}
-                showAlignGuides={
-                  alignMode && (floorPlan?.overlayPages?.length ?? 0) === 0
-                }
-                tool={canAnnotate && !alignMode ? tool : "pan"}
-                annotation={annotation}
-                scale={floorPlan?.scale}
-                wallHeightM={project.defaultWallHeightM}
-                metersPerPixel={metersPerPixel}
-                selectedWallId={selectedWallId}
-                onSelectWall={(id) => {
-                  setSelectedWallId(id);
-                  if (id) {
-                    setTool("select");
-                    setTab("plan");
+          {/*
+            絕對填滿：避免 flex-1 + overflow-hidden 下 h-full canvas
+            高度循環／塌成 0，導致 pointer hit 失效無法畫牆。
+            外層仍 overflow-hidden，右側滾動不會撐動左圖。
+          */}
+          <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+            <div className="absolute inset-0">
+              {annotation ? (
+                <AnnotationCanvas
+                  ref={canvasRef}
+                  imageUrl={pageImageUrl}
+                  pageNativeWidth={floorPlan?.pageWidth ?? 800}
+                  pageNativeHeight={floorPlan?.pageHeight ?? 600}
+                  imageWidth={coord?.width ?? floorPlan?.pageWidth ?? 800}
+                  imageHeight={coord?.height ?? floorPlan?.pageHeight ?? 600}
+                  pageAlignment={activeAlignment}
+                  overlayImages={overlayImages}
+                  alignMode={alignMode}
+                  onAlignDraftChange={(next) => setAlignDraft(next)}
+                  alignGuideDraw={alignGuideDraw}
+                  showAlignGuides={
+                    alignMode && (floorPlan?.overlayPages?.length ?? 0) === 0
                   }
-                }}
-                onZoomChange={(z) =>
-                  setZoomPct(Math.max(1, Math.round(z * 100)))
-                }
-                onAnnotationChange={(next) => {
-                  if (!canAnnotate) return;
-                  void persistAnnotation(next);
-                }}
-                onScaleChange={(scale) => {
-                  if (!floorPlan || !canAnnotate) return;
-                  void persistFloorPlan({ ...floorPlan, scale });
-                }}
-              />
-            ) : (
-              <div className="flex h-full items-center justify-center rounded-md border border-dashed border-slate-300 bg-white text-sm text-slate-600">
-                請先於右側上傳平面圖
-              </div>
-            )}
+                  tool={canAnnotate && !alignMode ? tool : "select"}
+                  annotation={annotation}
+                  scale={floorPlan?.scale}
+                  wallHeightM={project.defaultWallHeightM}
+                  metersPerPixel={metersPerPixel}
+                  selectedWallId={selectedWallId}
+                  lengthDecimals={lengthDecimals}
+                  onSelectWall={(id) => {
+                    setSelectedWallId(id);
+                    if (id) {
+                      setTool("select");
+                      setTab("plan");
+                    }
+                  }}
+                  onZoomChange={(z) =>
+                    setZoomPct(Math.max(1, Math.round(z * 100)))
+                  }
+                  onAnnotationChange={(next) => {
+                    if (!canAnnotate) return;
+                    void persistAnnotation(next);
+                  }}
+                  onScaleChange={(scale) => {
+                    if (!floorPlan || !canAnnotate) return;
+                    void persistFloorPlan({ ...floorPlan, scale });
+                  }}
+                />
+              ) : (
+                <div className="flex h-full items-center justify-center rounded-md border border-dashed border-slate-300 bg-white text-sm text-slate-600">
+                  請先於右側上傳平面圖
+                </div>
+              )}
+            </div>
           </div>
         </main>
 
@@ -541,6 +598,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
           <nav className="flex shrink-0 flex-wrap gap-1 border-b border-slate-200 p-2">
             {(
               [
+                ["meta", "圖面基本資料"],
                 ["plan", "底圖／面積"],
                 ["work", "施工"],
                 ["budget", "預算"],
@@ -563,7 +621,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             ))}
           </nav>
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-3">
-            {tab === "plan" && (
+            {tab === "meta" && (
               <>
                 <UploadPanel
                   projectId={projectId}
@@ -574,6 +632,56 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                     await reload();
                   }}
                 />
+                {floorPlan?.pageImageBlob ? (
+                  <DrawingMetaPanel
+                    key={`${floorPlan.id}-${floorPlan.drawingMeta?.confirmedAt ?? "new"}`}
+                    floorPlan={floorPlan}
+                    onSave={async (meta) => {
+                      await persistFloorPlan({
+                        ...floorPlan,
+                        drawingMeta: meta,
+                      });
+                      setAutoMsg("圖面基本資料已確認，正在執行圖面辨識…");
+                      await runFloorplanRecognition(meta);
+                    }}
+                    onPatchSettings={async (meta) => {
+                      await persistFloorPlan({
+                        ...floorPlan,
+                        drawingMeta: meta,
+                      });
+                    }}
+                  />
+                ) : (
+                  <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
+                    請先上傳 PDF 或圖片，再填寫紙幅、繪圖比例與設定值。
+                  </p>
+                )}
+                {floorPlan?.scale && (
+                  <section className="space-y-1.5 rounded border border-slate-200 bg-white px-2 py-2">
+                    <h3 className="text-xs font-semibold text-slate-800">
+                      手動比例尺（覆寫）
+                    </h3>
+                    <p className="text-[11px] text-slate-600">
+                      目前以工具列「比例尺」兩點校正覆寫紙幅比例。可清除改回紙幅＋繪圖比例。
+                    </p>
+                    <button
+                      type="button"
+                      className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-800 hover:bg-slate-100"
+                      onClick={() =>
+                        void persistFloorPlan({
+                          ...floorPlan,
+                          scale: undefined,
+                        })
+                      }
+                    >
+                      清除手動比例尺
+                    </button>
+                  </section>
+                )}
+              </>
+            )}
+            {tab === "plan" && (
+              <>
                 {floorPlan && (
                   <PageLayersPanel
                     floorPlan={floorPlan}
@@ -598,24 +706,13 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                     onChangePage={(page) => void changePage(page)}
                   />
                 )}
-                {floorPlan?.pageImageBlob && (
-                  <DrawingMetaPanel
-                    key={`${floorPlan.id}-${floorPlan.drawingMeta?.confirmedAt ?? "new"}`}
-                    floorPlan={floorPlan}
-                    onSave={async (meta) => {
-                      await persistFloorPlan({
-                        ...floorPlan,
-                        drawingMeta: meta,
-                      });
-                      setAutoMsg("圖面基本資料已確認，正在執行圖面辨識…");
-                      await runFloorplanRecognition(meta);
-                    }}
-                  />
-                )}
                 <WallListPanel
                   annotation={annotation}
                   metersPerPixel={metersPerPixel}
                   selectedWallId={selectedWallId}
+                  lengthDecimals={lengthDecimals}
+                  canAdd={canAnnotate}
+                  onAddWall={addWallFromPanel}
                   onSelectWall={(id) => {
                     setSelectedWallId(id);
                     if (id) setTool("select");
@@ -634,6 +731,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                   scaleSource={scaleSource}
                   annotation={annotation}
                   draftCount={draftCount}
+                  lengthDecimals={lengthDecimals}
                   onClearManualScale={
                     floorPlan?.scale
                       ? () => {

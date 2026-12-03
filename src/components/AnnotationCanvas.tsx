@@ -72,7 +72,8 @@ type WallDrag =
 const WALL_HIT_SCREEN_PX = 18;
 const FLOOR_HANDLE_SCREEN_PX = 10;
 const WALL_VERTEX_SCREEN_PX = 14;
-const STROKE_DRAG_MIN_SCREEN_PX = 10;
+/** 拖曳超過此距離（螢幕 px）即視為畫線；略降以利觸控／短拖 */
+const STROKE_DRAG_MIN_SCREEN_PX = 6;
 
 export interface OverlayPageImage {
   page: number;
@@ -111,6 +112,8 @@ interface Props {
   wallHeightM: number;
   metersPerPixel: number | null;
   selectedWallId: string | null;
+  /** 長度標籤小數位數（drawingMeta.lengthDecimalPlaces） */
+  lengthDecimals?: 2 | 3;
   onSelectWall: (id: string | null) => void;
   onAnnotationChange: (next: AnnotationRecord) => void;
   onScaleChange: (scale: ScaleCalibration) => void;
@@ -229,6 +232,7 @@ function paint(
     selectedFloorId: string | null;
     alignMode: boolean;
     showAlignGuides: boolean;
+    lengthDecimals?: 2 | 3;
   },
 ) {
   const ctx = canvas.getContext("2d");
@@ -277,6 +281,7 @@ function paint(
     selectedFloorId,
     alignMode,
     showAlignGuides,
+    lengthDecimals = 2,
   } = props;
 
   ctx.save();
@@ -468,7 +473,7 @@ function paint(
     if (mid && len != null) {
       const overridden =
         wall.lengthOverrideM != null && wall.lengthOverrideM > 0;
-      const label = `${len.toFixed(2)} m${overridden ? " ✎" : ""}`;
+      const label = `${len.toFixed(lengthDecimals)} m${overridden ? " ✎" : ""}`;
       ctx.font = `600 ${11 / view.zoom}px ui-sans-serif, system-ui, sans-serif`;
       ctx.fillStyle = selected
         ? wall.kind === "exterior"
@@ -531,7 +536,7 @@ function paint(
       ctx.font = `600 ${11 / view.zoom}px ui-sans-serif, system-ui, sans-serif`;
       ctx.fillStyle = "#0f172a";
       ctx.fillText(
-        `≈ ${approx.toFixed(2)} m`,
+        `≈ ${approx.toFixed(lengthDecimals)} m`,
         tip.x + 8 / view.zoom,
         tip.y - 8 / view.zoom,
       );
@@ -570,6 +575,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       wallHeightM,
       metersPerPixel,
       selectedWallId,
+      lengthDecimals = 2,
       onSelectWall,
       onAnnotationChange,
       onScaleChange,
@@ -613,6 +619,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       kind: "interior" | "exterior";
       start: Point;
       moved: boolean;
+      pointerId: number;
     } | null>(null);
     const annotationRef = useRef(annotation);
     annotationRef.current = annotation;
@@ -620,6 +627,9 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     toolRef.current = tool;
     const viewRef = useRef(view);
     viewRef.current = view;
+    const strokeWinCleanup = useRef<(() => void) | null>(null);
+    const spaceHeld = useRef(false);
+    const [spacePan, setSpacePan] = useState(false);
     const [selectedFloorId, setSelectedFloorId] = useState<string | null>(null);
     const [hover, setHover] = useState<Point | null>(null);
     const [guideDraft, setGuideDraft] = useState<Point[]>([]);
@@ -643,6 +653,54 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         strokeDrag.current = null;
       }
     }, [tool]);
+
+    // Space 按住＝臨時平移；放開恢復原工具（不改 tool state）
+    useEffect(() => {
+      function isTypingTarget(t: EventTarget | null): boolean {
+        if (!(t instanceof HTMLElement)) return false;
+        const tag = t.tagName;
+        return (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          t.isContentEditable
+        );
+      }
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.code !== "Space" && ev.key !== " ") return;
+        if (isTypingTarget(ev.target)) return;
+        if (ev.repeat) return;
+        ev.preventDefault();
+        // 進平移時中止進行中的畫線，避免手勢打架
+        strokeDrag.current = null;
+        setStrokeStart(null);
+        strokeWinCleanup.current?.();
+        strokeWinCleanup.current = null;
+        spaceHeld.current = true;
+        setSpacePan(true);
+      };
+      const onKeyUp = (ev: KeyboardEvent) => {
+        if (ev.code !== "Space" && ev.key !== " ") return;
+        spaceHeld.current = false;
+        setSpacePan(false);
+        setPanning(false);
+        panStart.current = null;
+      };
+      const onBlur = () => {
+        spaceHeld.current = false;
+        setSpacePan(false);
+        setPanning(false);
+        panStart.current = null;
+      };
+      window.addEventListener("keydown", onKeyDown);
+      window.addEventListener("keyup", onKeyUp);
+      window.addEventListener("blur", onBlur);
+      return () => {
+        window.removeEventListener("keydown", onKeyDown);
+        window.removeEventListener("keyup", onKeyUp);
+        window.removeEventListener("blur", onBlur);
+      };
+    }, []);
 
     function updateFloorPoints(id: string, points: Point[]) {
       if (!isPolygonEditable(points)) return;
@@ -691,9 +749,9 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       const scaled = wallScaledLengthM(wall, metersPerPixel);
       const def =
         wall.lengthOverrideM != null && wall.lengthOverrideM > 0
-          ? wall.lengthOverrideM.toFixed(2)
+          ? wall.lengthOverrideM.toFixed(lengthDecimals)
           : scaled != null && scaled > 0
-            ? scaled.toFixed(2)
+            ? scaled.toFixed(lengthDecimals)
             : "";
       const raw = window.prompt(
         "此牆段實際長度（公尺）？\n確定＝覆寫；留空＝改回比例推算；取消＝不修改",
@@ -845,6 +903,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         selectedFloorId,
         alignMode,
         showAlignGuides,
+        lengthDecimals,
       });
     }, [
       alignMode,
@@ -854,6 +913,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       imageHeight,
       imageWidth,
       imgVersion,
+      lengthDecimals,
       metersPerPixel,
       overlayImages,
       overlayVersion,
@@ -870,10 +930,12 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       view,
     ]);
 
+    // 容器尺寸變化（含 flex／overflow 鎖定後）需重繪；僅聽 window.resize 不夠
     useEffect(() => {
-      const onResize = () => {
-        const canvas = canvasRef.current;
-        if (!canvas) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const repaint = () => {
+        if (canvas.clientWidth < 2 || canvas.clientHeight < 2) return;
         const overlays = overlayImages
           .map((meta) => {
             const img = overlayRefs.current.get(meta.url);
@@ -902,10 +964,16 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           selectedFloorId,
           alignMode,
           showAlignGuides,
+          lengthDecimals,
         });
       };
-      window.addEventListener("resize", onResize);
-      return () => window.removeEventListener("resize", onResize);
+      const ro = new ResizeObserver(() => repaint());
+      ro.observe(canvas);
+      window.addEventListener("resize", repaint);
+      return () => {
+        ro.disconnect();
+        window.removeEventListener("resize", repaint);
+      };
     }, [
       alignMode,
       annotation,
@@ -913,6 +981,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       hover,
       imageHeight,
       imageWidth,
+      lengthDecimals,
       metersPerPixel,
       overlayImages,
       pageAlignment,
@@ -948,11 +1017,12 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
 
     /**
      * 新增牆段：直接寫入，長度先依比例推算。
-     * 不在 pointerup 同步彈 prompt（會打斷指標手勢／部分環境不可用）；
-     * 也不切回選取工具，方便連續拖曳畫線。長度請用選取後雙擊覆寫。
+     * 不在 pointerup 同步彈 prompt；不強制切回選取（連續畫）。
+     * 長度請用選取後雙擊或右側列表覆寫。
      */
     function commitWall(points: Point[], kind: "interior" | "exterior") {
       if (points.length < 2) return;
+      if (distancePx(points[0], points[points.length - 1]) < 1) return;
       const ann = annotationRef.current;
       const wall: WallSegment = {
         id: newId(),
@@ -966,6 +1036,11 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         walls: [...ann.walls, wall],
         updatedAt: Date.now(),
       });
+    }
+
+    function clearStrokeWindowListeners() {
+      strokeWinCleanup.current?.();
+      strokeWinCleanup.current = null;
     }
 
     function commitFloor(points: Point[]) {
@@ -1088,7 +1163,9 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         return;
       }
 
-      if (tool === "pan" || e.button === 1 || e.altKey) {
+      // 平移：Space＋拖曳（主）／中鍵；不再依賴工具列 pan
+      if (spaceHeld.current || spacePan || e.button === 1) {
+        e.preventDefault();
         setPanning(true);
         panStart.current = {
           x: e.clientX,
@@ -1224,9 +1301,32 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       const activeTool = toolRef.current;
       if (activeTool === "interiorWall" || activeTool === "exteriorWall") {
         const kind = activeTool === "interiorWall" ? "interior" : "exterior";
-        strokeDrag.current = { kind, start: pt, moved: false };
+        clearStrokeWindowListeners();
+        strokeDrag.current = {
+          kind,
+          start: pt,
+          moved: false,
+          pointerId: e.pointerId,
+        };
         setStrokeStart(pt);
         setHover(pt);
+        // 在 window 結束手勢：避免 pointerup 落在 canvas 外／overflow 隔離後丟失
+        const onWinUp = (ev: PointerEvent) => {
+          if (ev.pointerId !== e.pointerId) return;
+          const c = canvasRef.current;
+          if (c) finishStroke(ev.clientX, ev.clientY, c);
+          else {
+            strokeDrag.current = null;
+            setStrokeStart(null);
+          }
+          clearStrokeWindowListeners();
+        };
+        window.addEventListener("pointerup", onWinUp, true);
+        window.addEventListener("pointercancel", onWinUp, true);
+        strokeWinCleanup.current = () => {
+          window.removeEventListener("pointerup", onWinUp, true);
+          window.removeEventListener("pointercancel", onWinUp, true);
+        };
         return;
       }
 
@@ -1242,14 +1342,26 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     ) {
       const stroke = strokeDrag.current;
       if (!stroke) return;
+      clearStrokeWindowListeners();
       const end = canvasToImage(clientX, clientY, canvas, viewRef.current);
-      const minPx = STROKE_DRAG_MIN_SCREEN_PX / viewRef.current.zoom;
+      const minPx = STROKE_DRAG_MIN_SCREEN_PX / Math.max(viewRef.current.zoom, 0.01);
       if (stroke.moved && distancePx(stroke.start, end) >= minPx) {
         commitWall([stroke.start, end], stroke.kind);
         setDraftPoints([]);
       } else {
-        // 點擊：折線加點（Enter／雙擊完成）
-        setDraftPoints((prev) => [...prev, stroke.start]);
+        // 點擊模式：兩點即成一段（備援）；多於兩點仍可 Enter／雙擊收折線
+        setDraftPoints((prev) => {
+          const next = [...prev, stroke.start];
+          if (next.length >= 2) {
+            const pts = next.map((p) => ({ ...p }));
+            queueMicrotask(() => {
+              commitWall(pts, stroke.kind);
+              setDraftPoints([]);
+            });
+            return [];
+          }
+          return next;
+        });
       }
       strokeDrag.current = null;
       setStrokeStart(null);
@@ -1347,12 +1459,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       setHover(pt);
     };
 
-    const onPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-      const canvas = canvasRef.current;
-      if (strokeDrag.current && canvas) {
-        finishStroke(e.clientX, e.clientY, canvas);
-      }
-
+    const endPointerGesture = () => {
       setPanning(false);
       panStart.current = null;
       alignDrag.current = null;
@@ -1360,16 +1467,21 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       wallDrag.current = null;
     };
 
+    const onPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current;
+      // stroke 多半由 window capture 結束；此處兜底
+      if (strokeDrag.current && canvas) {
+        finishStroke(e.clientX, e.clientY, canvas);
+      }
+      endPointerGesture();
+    };
+
     const onPointerCancel = (e: ReactPointerEvent<HTMLCanvasElement>) => {
       const canvas = canvasRef.current;
       if (strokeDrag.current && canvas) {
         finishStroke(e.clientX, e.clientY, canvas);
       }
-      setPanning(false);
-      panStart.current = null;
-      alignDrag.current = null;
-      floorDrag.current = null;
-      wallDrag.current = null;
+      endPointerGesture();
     };
 
     return (
@@ -1383,7 +1495,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
                 ? "crosshair"
                 : alignMode
                   ? "move"
-                  : tool === "pan" || panning
+                  : spacePan || panning
                     ? "grab"
                     : tool === "select"
                       ? "default"
@@ -1394,6 +1506,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerCancel}
           onDoubleClick={() => {
+            if (spacePan || spaceHeld.current) return;
             if (alignMode && alignGuideDraw) {
               commitAlignGuide(guideDraft);
               return;
@@ -1410,11 +1523,13 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
             ? "對齊輔助線：點選加點 · 雙擊／Enter 完成 · 鎖定對齊或疊加他頁後會清除"
             : alignMode
               ? "對齊模式：拖曳平移底圖 · 滾輪縮放底圖 · 完成後請按「鎖定對齊」"
-              : tool === "select"
-                ? "選取：綠框微調後按框上「鎖定」→ 沉底供辨識；點牆可拖／拉端點；雙擊牆改長度"
-                : tool === "interiorWall" || tool === "exteriorWall"
-                  ? "畫牆：拖曳拉一段即新增（可連續畫）；點選折線後 Enter／雙擊完成；長度用選取雙擊覆寫"
-                  : "請用工具列 ＋／－ 縮放 · Alt／中鍵平移 · Enter／雙擊完成 · Esc 取消"}
+              : spacePan
+                ? "平移中：按住 Space 拖曳 · 放開恢復原工具"
+                : tool === "select"
+                  ? "選取：點牆可拖／拉端點；雙擊改長度 · Space＋拖曳平移 · 綠框可鎖定"
+                  : tool === "interiorWall" || tool === "exteriorWall"
+                    ? "畫牆：拖曳或點兩下成一段；右側也可新增 · Space＋拖曳平移"
+                    : "Space＋拖曳平移 · ＋／－縮放 · Enter／雙擊完成 · Esc 取消"}
         </div>
       </div>
     );

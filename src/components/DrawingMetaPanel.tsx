@@ -13,10 +13,17 @@ import type { DrawingMeta, FloorPlanRecord, PaperSizeId } from "@/lib/types";
 
 interface Props {
   floorPlan: FloorPlanRecord;
+  /** 確認紙幅／比例（會觸發圖面辨識） */
   onSave: (meta: DrawingMeta) => Promise<void> | void;
+  /** 僅更新設定（如小數位數），不重跑辨識 */
+  onPatchSettings?: (meta: DrawingMeta) => Promise<void> | void;
 }
 
-export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
+export function DrawingMetaPanel({
+  floorPlan,
+  onSave,
+  onPatchSettings,
+}: Props) {
   const complete = isDrawingMetaComplete(floorPlan.drawingMeta);
   const [draft, setDraft] = useState<DrawingMeta>(
     () => floorPlan.drawingMeta ?? defaultDrawingMeta(),
@@ -194,7 +201,8 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
         <p className="text-[11px] text-slate-600">
           依紙幅＋比例，整張圖約對應實際{" "}
           <span className="tabular-nums text-slate-800">
-            {extent.widthM.toFixed(2)} × {extent.heightM.toFixed(2)} m
+            {extent.widthM.toFixed(draft.lengthDecimalPlaces === 3 ? 3 : 2)} ×{" "}
+            {extent.heightM.toFixed(draft.lengthDecimalPlaces === 3 ? 3 : 2)} m
           </span>
           {floorPlan.pageWidth && floorPlan.pageHeight ? (
             <span className="text-slate-500">
@@ -204,6 +212,40 @@ export function DrawingMetaPanel({ floorPlan, onSave }: Props) {
           ) : null}
         </p>
       )}
+
+      <div className="space-y-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-2">
+        <h3 className="text-xs font-semibold text-slate-800">設定值</h3>
+        <label className="flex items-center justify-between gap-2 text-xs text-slate-700">
+          <span>長度小數位數</span>
+          <select
+            className="rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
+            value={draft.lengthDecimalPlaces === 3 ? 3 : 2}
+            onChange={(e) => {
+              const places: 2 | 3 = Number(e.target.value) === 3 ? 3 : 2;
+              const next: DrawingMeta = {
+                ...draft,
+                lengthDecimalPlaces: places,
+              };
+              setDraft(next);
+              // 已確認過的圖面：設定立刻寫入，不重跑辨識
+              if (complete && onPatchSettings) {
+                void onPatchSettings({
+                  ...next,
+                  confirmedAt:
+                    floorPlan.drawingMeta?.confirmedAt ?? Date.now(),
+                });
+                setMessage(`長度小數位數已設為 ${places}`);
+              }
+            }}
+          >
+            <option value={2}>2（預設）</option>
+            <option value={3}>3</option>
+          </select>
+        </label>
+        <p className="text-[10px] text-slate-500">
+          套用牆長標籤、右側牆段列表與相關公尺顯示。
+        </p>
+      </div>
 
       <button
         type="button"
