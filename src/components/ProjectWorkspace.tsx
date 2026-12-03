@@ -310,22 +310,37 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
 
     try {
       const img = await loadHtmlImage(pageImageUrl);
+      const lockedRegions = currentAnn.floors.filter((f) => f.locked);
+      if (lockedRegions.length === 0) {
+        setAutoMsg("正在辨識圖面區域與牆線…");
+      } else {
+        setAutoMsg(
+          `正在依 ${lockedRegions.length} 個鎖定綠框辨識牆線…`,
+        );
+      }
       const result = await runLocalAutoDraft(img, {
         wallHeightM,
         sourceWidth: width,
         sourceHeight: height,
+        lockedRegions,
       });
 
+      const keepFloors = currentAnn.floors.filter(
+        (f) => f.locked || !f.draft,
+      );
       await persistAnnotation({
         ...currentAnn,
         walls: [
           ...currentAnn.walls.filter((w) => !w.draft || w.alignGuide),
           ...result.walls,
         ],
-        floors: [
-          ...currentAnn.floors.filter((f) => !f.draft),
-          ...result.floors,
-        ],
+        floors:
+          lockedRegions.length > 0
+            ? [
+                ...keepFloors.filter((f) => f.locked),
+                ...keepFloors.filter((f) => !f.locked),
+              ]
+            : [...keepFloors, ...result.floors],
         updatedAt: Date.now(),
       });
       setAutoMsg(result.note);

@@ -53,15 +53,19 @@ export function PageLayersPanel({
     });
   }
 
-  function toggleOverlay(page: number) {
-    const next = new Set(overlays);
-    if (next.has(page)) next.delete(page);
-    else next.add(page);
+  /** 下拉選一頁疊加；選「不疊加」清除。MVP 單頁疊加（資料仍為 overlayPages[]）。 */
+  function setOverlayPage(page: number | null) {
     onSave({
       ...floorPlan,
-      overlayPages: [...next].filter((p) => p !== floorPlan.page).sort((a, b) => a - b),
+      overlayPages:
+        page == null || page === floorPlan.page
+          ? []
+          : [page],
     });
   }
+
+  const overlaySelected =
+    [...overlays].find((p) => p !== current) ?? "";
 
   function lockAlignment() {
     const list = [...(floorPlan.pageAlignments ?? [])];
@@ -93,7 +97,7 @@ export function PageLayersPanel({
     <section className="space-y-2">
       <h2 className="text-sm font-semibold text-slate-800">多頁疊合</h2>
       <p className="text-[11px] leading-relaxed text-slate-600">
-        標註綁基準頁座標系；換頁只換底圖，內容牆線留在畫板上。預設同尺寸原點對齊；可微調後鎖定。疊加他頁時保留內容牆，對齊輔助線會清除／隱藏。
+        標註綁基準頁座標系；換頁只換底圖，內容牆線留在畫板上。預設同尺寸原點對齊；可微調後鎖定。疊加他頁請用下拉選頁；疊加時保留內容牆，對齊輔助線會清除／隱藏。
       </p>
 
       <label className="flex items-center justify-between gap-2 text-xs text-slate-700">
@@ -130,29 +134,30 @@ export function PageLayersPanel({
         </select>
       </label>
 
-      <div className="rounded border border-slate-200 bg-slate-50 px-2 py-2">
-        <div className="text-[11px] font-medium text-slate-800">疊加顯示其他頁</div>
-        <div className="mt-1.5 flex flex-wrap gap-2">
-          {Array.from({ length: floorPlan.pageCount }, (_, i) => i + 1)
-            .filter((p) => p !== current)
-            .map((p) => (
-              <label
-                key={p}
-                className="flex items-center gap-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] text-slate-800"
-              >
-                <input
-                  type="checkbox"
-                  checked={overlays.has(p)}
-                  onChange={() => toggleOverlay(p)}
-                />
-                第 {p} 頁
-              </label>
-            ))}
-          {floorPlan.pageCount <= 1 && (
-            <span className="text-[11px] text-slate-500">無其他頁</span>
-          )}
-        </div>
-      </div>
+      <label className="flex items-center justify-between gap-2 text-xs text-slate-700">
+        <span>疊加顯示其他頁</span>
+        {floorPlan.pageCount <= 1 ? (
+          <span className="text-[11px] text-slate-500">無其他頁</span>
+        ) : (
+          <select
+            className="rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
+            value={overlaySelected === "" ? "" : String(overlaySelected)}
+            onChange={(e) => {
+              const v = e.target.value;
+              setOverlayPage(v === "" ? null : Number(v));
+            }}
+          >
+            <option value="">不疊加</option>
+            {Array.from({ length: floorPlan.pageCount }, (_, i) => i + 1)
+              .filter((p) => p !== current)
+              .map((p) => (
+                <option key={p} value={p}>
+                  第 {p} 頁{p === basePage ? " · 基準" : ""}
+                </option>
+              ))}
+          </select>
+        )}
+      </label>
 
       <div className="space-y-1.5 rounded border border-slate-200 bg-white px-2 py-2">
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-700">

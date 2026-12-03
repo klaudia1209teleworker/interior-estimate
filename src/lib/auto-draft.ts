@@ -11,6 +11,7 @@
  *
  * 可調參數集中於 HEURISTIC；勿大翻架構。
  */
+import { wallInLockedRegions } from "./area";
 import type { FloorPolygon, Point, WallSegment } from "./types";
 import { newId } from "./units";
 
@@ -551,6 +552,11 @@ export async function runLocalAutoDraft(
     wallHeightM: number;
     sourceWidth: number;
     sourceHeight: number;
+    /**
+     * 已鎖定綠框（影像座標）。有值時：只在這些區域內還原牆線，
+     * 並以鎖定框作為區域結果（不再另切碎小綠框）。
+     */
+    lockedRegions?: FloorPolygon[];
   },
 ): Promise<AutoDraftResult> {
   const canvas = document.createElement("canvas");
@@ -573,7 +579,11 @@ export async function runLocalAutoDraft(
   const raw = extractOrthoLines(mag, small.width, small.height, thr);
   const merged = mergeAndLink(raw);
 
-  const walls: WallSegment[] = merged.map((l, i) => {
+  const locked = (opts.lockedRegions ?? []).filter(
+    (f) => f.locked && f.points.length >= 3,
+  );
+
+  let walls: WallSegment[] = merged.map((l, i) => {
     const nearBorder =
       Math.min(l.x1, l.x2) < small.width * HEURISTIC.borderMargin ||
       Math.max(l.x1, l.x2) > small.width * (1 - HEURISTIC.borderMargin) ||
@@ -592,7 +602,19 @@ export async function runLocalAutoDraft(
     };
   });
 
-  let floors = findRoomFloors(merged, small.width, small.height, inv);
+  let floors: FloorPolygon[];
+  if (locked.length > 0) {
+    // 僅保留落在鎖定區域內的牆線；區域＝使用者鎖定的綠框
+    walls = walls.filter((w) => wallInLockedRegions(w, locked));
+    floors = locked.map((f) => ({ ...f, locked: true }));
+    return {
+      walls,
+      floors,
+      note: `已依 ${locked.length} 個鎖定綠框辨識牆線（${walls.length} 段；紅＝主牆、藍＝一般牆）。鎖定區沉底不可再選；可繼續補線或覆寫長度。`,
+    };
+  }
+
+  floors = findRoomFloors(merged, small.width, small.height, inv);
   if (floors.length === 0) {
     const one = fallbackBoundingFloor(merged, small.width, small.height, inv);
     floors = one ? [one] : [];
@@ -601,6 +623,6 @@ export async function runLocalAutoDraft(
   return {
     walls,
     floors,
-    note: `圖面辨識產生 ${walls.length} 段牆草稿、${floors.length} 個區域綠框（紅＝主牆、藍＝一般牆）；長度依圖面比例推算，可用「選取」拖改綠框／牆線，或以「主牆／一般牆／地板」補未識別線段。請確認後再計入面積。`,
+    note: `圖面辨識產生 ${walls.length} 段牆草稿、${floors.length} 個區域綠框。請微調綠框後按框上「鎖定」，鎖定區才用於後續辨識；紅＝主牆、藍＝一般牆。`,
   };
 }

@@ -10,8 +10,10 @@ import {
 } from "react";
 import {
   distancePx,
+  floorLockButtonRect,
   hitTestFloor,
   hitTestFloorHandle,
+  hitTestFloorLockButton,
   hitTestWall,
   hitTestWallVertex,
   isPolygonEditable,
@@ -315,25 +317,50 @@ function paint(
     ctx.fillText("請先上傳平面圖", 24, 40);
   }
 
-  for (const floor of annotation.floors) {
+  // 綠框：已鎖定沉最底（先畫），未鎖定後畫；牆線在其上
+  const floorsOrdered = [
+    ...annotation.floors.filter((f) => f.locked),
+    ...annotation.floors.filter((f) => !f.locked),
+  ];
+  for (const floor of floorsOrdered) {
     if (floor.points.length < 2) continue;
-    const selected = floor.id === selectedFloorId;
+    const selected = !floor.locked && floor.id === selectedFloorId;
     ctx.beginPath();
     floor.points.forEach((p, i) =>
       i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y),
     );
     if (floor.points.length >= 3) ctx.closePath();
-    ctx.fillStyle = selected
-      ? "rgba(21, 128, 61, 0.28)"
-      : floor.draft
-        ? "rgba(34, 197, 94, 0.12)"
-        : "rgba(34, 197, 94, 0.22)";
+    ctx.fillStyle = floor.locked
+      ? "rgba(22, 101, 52, 0.1)"
+      : selected
+        ? "rgba(21, 128, 61, 0.28)"
+        : floor.draft
+          ? "rgba(34, 197, 94, 0.12)"
+          : "rgba(34, 197, 94, 0.22)";
     ctx.fill();
-    ctx.strokeStyle = selected ? "#14532d" : floor.draft ? "#15803d" : "#166534";
-    ctx.lineWidth = (selected ? 3 : 2) / view.zoom;
-    ctx.setLineDash(floor.draft ? [8 / view.zoom, 6 / view.zoom] : []);
+    ctx.strokeStyle = floor.locked
+      ? "#166534"
+      : selected
+        ? "#14532d"
+        : floor.draft
+          ? "#15803d"
+          : "#166534";
+    ctx.lineWidth = (selected ? 3 : floor.locked ? 1.5 : 2) / view.zoom;
+    ctx.setLineDash(
+      floor.locked
+        ? []
+        : floor.draft
+          ? [8 / view.zoom, 6 / view.zoom]
+          : [],
+    );
     ctx.stroke();
     ctx.setLineDash([]);
+    if (floor.locked && floor.points.length >= 3) {
+      const p0 = floor.points[0];
+      ctx.font = `600 ${11 / view.zoom}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.fillStyle = "#14532d";
+      ctx.fillText("已鎖定", p0.x + 6 / view.zoom, p0.y + 14 / view.zoom);
+    }
     if (selected && floor.points.length >= 3) {
       const hs = 5 / view.zoom;
       for (let i = 0; i < floor.points.length; i++) {
@@ -356,6 +383,30 @@ function paint(
         ctx.strokeStyle = "#fff";
         ctx.lineWidth = 1.2 / view.zoom;
         ctx.stroke();
+      }
+      // 框線上「鎖定」按鈕
+      const btn = floorLockButtonRect(floor, view.zoom);
+      if (btn) {
+        ctx.fillStyle = "#15803d";
+        ctx.strokeStyle = "#14532d";
+        ctx.lineWidth = 1 / view.zoom;
+        const r = 3 / view.zoom;
+        ctx.beginPath();
+        ctx.moveTo(btn.x + r, btn.y);
+        ctx.arcTo(btn.x + btn.w, btn.y, btn.x + btn.w, btn.y + btn.h, r);
+        ctx.arcTo(btn.x + btn.w, btn.y + btn.h, btn.x, btn.y + btn.h, r);
+        ctx.arcTo(btn.x, btn.y + btn.h, btn.x, btn.y, r);
+        ctx.arcTo(btn.x, btn.y, btn.x + btn.w, btn.y, r);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#fff";
+        ctx.font = `600 ${11 / view.zoom}px ui-sans-serif, system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("鎖定", btn.x + btn.w / 2, btn.y + btn.h / 2 + 0.5 / view.zoom);
+        ctx.textAlign = "start";
+        ctx.textBaseline = "alphabetic";
       }
     }
   }
@@ -1053,6 +1104,27 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       if (tool === "select") {
         const ann = annotationRef.current;
 
+        // 0) 已選綠框：框線上「鎖定」按鈕
+        if (selectedFloorId) {
+          const selectedFloor = ann.floors.find((f) => f.id === selectedFloorId);
+          if (
+            selectedFloor &&
+            !selectedFloor.locked &&
+            hitTestFloorLockButton(selectedFloor, pt, view.zoom)
+          ) {
+            onAnnotationChange({
+              ...ann,
+              floors: ann.floors.map((f) =>
+                f.id === selectedFloor.id ? { ...f, locked: true } : f,
+              ),
+              updatedAt: Date.now(),
+            });
+            setSelectedFloorId(null);
+            onSelectWall(null);
+            return;
+          }
+        }
+
         // 1) 已選牆端點
         if (selectedWallId) {
           const selected = ann.walls.find((w) => w.id === selectedWallId);
@@ -1316,7 +1388,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
             : alignMode
               ? "對齊模式：拖曳平移底圖 · 滾輪縮放底圖 · 完成後請按「鎖定對齊」"
               : tool === "select"
-                ? "選取：點牆可拖整段／拉端點；雙擊牆改長度（紅＝主牆、藍＝一般牆）· 綠框可拖／拉角邊"
+                ? "選取：綠框微調後按框上「鎖定」→ 沉底供辨識；點牆可拖／拉端點；雙擊牆改長度"
                 : tool === "interiorWall" || tool === "exteriorWall"
                   ? "畫牆：拖曳拉一段，或多次點選後 Enter／雙擊完成折線"
                   : "請用工具列 ＋／－ 縮放 · Alt／中鍵平移 · Enter／雙擊完成 · Esc 取消"}

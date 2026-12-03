@@ -250,7 +250,7 @@ export function hitTestFloorHandle(
 
 /**
  * 選取命中地板（由上到下／後畫優先）。
- * 優先邊線容差，其次點在多邊形內。
+ * 優先邊線容差，其次點在多邊形內；**已鎖定者略過**。
  */
 export function hitTestFloor(
   floors: FloorPolygon[],
@@ -259,11 +259,82 @@ export function hitTestFloor(
 ): FloorPolygon | null {
   for (let i = floors.length - 1; i >= 0; i--) {
     const f = floors[i];
+    if (f.locked) continue;
     if (f.points.length < 3) continue;
     if (distPointToPolygonEdgePx(p, f.points) <= edgeThresholdPx) return f;
     if (pointInPolygon(p, f.points)) return f;
   }
   return null;
+}
+
+export function floorBoundingBox(points: Point[]): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} | null {
+  if (points.length === 0) return null;
+  let minX = points[0].x;
+  let minY = points[0].y;
+  let maxX = points[0].x;
+  let maxY = points[0].y;
+  for (const p of points) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+/** 綠框頂邊右側「鎖定」按鈕（影像座標） */
+export function floorLockButtonRect(
+  floor: FloorPolygon,
+  zoom: number,
+): { x: number; y: number; w: number; h: number } | null {
+  if (floor.locked || floor.points.length < 3) return null;
+  const box = floorBoundingBox(floor.points);
+  if (!box) return null;
+  const w = 52 / zoom;
+  const h = 22 / zoom;
+  const pad = 6 / zoom;
+  return {
+    x: box.maxX - w - pad,
+    y: box.minY - h / 2,
+    w,
+    h,
+  };
+}
+
+export function hitTestFloorLockButton(
+  floor: FloorPolygon,
+  p: Point,
+  zoom: number,
+): boolean {
+  const r = floorLockButtonRect(floor, zoom);
+  if (!r) return false;
+  return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+}
+
+/** 線段是否落在任一鎖定綠框內（端點或中點） */
+export function wallInLockedRegions(
+  wall: Pick<WallSegment, "points">,
+  locked: FloorPolygon[],
+): boolean {
+  if (locked.length === 0) return true;
+  if (wall.points.length < 2) return false;
+  const samples: Point[] = [];
+  for (let i = 0; i < wall.points.length; i++) {
+    samples.push(wall.points[i]);
+    if (i > 0) {
+      const a = wall.points[i - 1];
+      const b = wall.points[i];
+      samples.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    }
+  }
+  return samples.some((p) =>
+    locked.some((f) => f.points.length >= 3 && pointInPolygon(p, f.points)),
+  );
 }
 
 /** 平移多邊形全部頂點 */

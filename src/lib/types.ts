@@ -70,6 +70,11 @@ export interface FloorPolygon {
   points: Point[];
   draft?: boolean;
   label?: string;
+  /**
+   * 綠框鎖定：微調後鎖定，才作為圖面辨識範圍；
+   * 鎖定後沉底層且不可再選取（不擋牆線）。
+   */
+  locked?: boolean;
 }
 
 export interface AreaOverride {
