@@ -17,12 +17,18 @@ import type {
 } from "./types";
 import { m2ToPing, newId } from "./units";
 
-/** 牆線端點吸附格（影像 px）；用於閉合偵測 */
-const WALL_LOOP_SNAP_PX = 12;
-const WALL_LOOP_MAX_VERTICES = 36;
-const WALL_LOOP_SEARCH_STEPS = 14000;
+/**
+ * 閉合環偵測參數。
+ * 根因：僅用格點 snap 時，近距端點若落在相鄰格（例 20px 缺口）不會合併 → 房間明明「視覺閉合」卻無綠框。
+ * 改以端點距離叢集（ENDPOINT_JOIN_PX）銜接後再建圖。
+ */
+const WALL_LOOP_SNAP_PX = 24;
+/** 牆端點互相吸附距離（影像 px）；CAD 辨識牆常見 10–60px 角落缺口 */
+const ENDPOINT_JOIN_PX = 64;
+const WALL_LOOP_MAX_VERTICES = 48;
+const WALL_LOOP_SEARCH_STEPS = 24000;
 const WALL_LOOP_MAX_GROUPS = 16;
-const WALL_LOOP_MIN_AREA_PX2 = 400;
+const WALL_LOOP_MIN_AREA_PX2 = 800;
 const POLY_IOU_MATCH = 0.42;
 
 export function distancePx(a: Point, b: Point): number {
@@ -452,23 +458,191 @@ function normalizeCycleKey(keys: string[]): string {
 }
 
 /**
+ * 將近距點叢集成節點（距離 ≤ joinPx），避免格點吸附漏接角落缺口。
+ */
+function clusterPointsByDistance(
+  points: Point[],
+  joinPx: number,
+): { idOf: (p: Point) => string; nodes: Map<string, Point> } {
+  const n = points.length;
+  const parent = Array.from({ length: n }, (_, i) => i);
+  function find(i: number): number {
+    let r = i;
+    while (parent[r] !== r) r = parent[r];
+    let x = i;
+    while (parent[x] !== r) {
+      const next = parent[x];
+      parent[x] = r;
+      x = next;
+    }
+    return r;
+  }
+  function unite(a: number, b: number) {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  }
+
+  const join2 = joinPx * joinPx;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const dx = points[i].x - points[j].x;
+      const dy = points[i].y - points[j].y;
+      if (dx * dx + dy * dy <= join2) unite(i, j);
+    }
+  }
+
+  const clusters = new Map<number, Point[]>();
+  for (let i = 0; i < n; i++) {
+    const r = find(i);
+    const list = clusters.get(r);
+    if (list) list.push(points[i]);
+    else clusters.set(r, [points[i]]);
+  }
+
+  const nodes = new Map<string, Point>();
+  const rootToId = new Map<number, string>();
+  let seq = 0;
+  for (const [root, pts] of clusters) {
+    const id = `n${seq++}`;
+    rootToId.set(root, id);
+    const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+    const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+    nodes.set(id, { x: cx, y: cy });
+  }
+
+  /** 將任意點對應到最近叢集（用於牆線折點） */
+  function idOf(p: Point): string {
+    let bestId = rootToId.get(find(0))!;
+    let bestD = Infinity;
+    for (const [root, pts] of clusters) {
+      const id = rootToId.get(root)!;
+      for (const q of pts) {
+        const d = distancePx(p, q);
+        if (d < bestD) {
+          bestD = d;
+          bestId = id;
+        }
+      }
+      const node = nodes.get(id)!;
+      const dCen = distancePx(p, node);
+      if (dCen < bestD) {
+        bestD = dCen;
+        bestId = id;
+      }
+    }
+    // 若距最近叢集仍過遠，自成新節點（不應發生於牆折點）
+    if (bestD > joinPx * 1.25) {
+      const id = `x${nodes.size}`;
+      nodes.set(id, { x: p.x, y: p.y });
+      return id;
+    }
+    return bestId;
+  }
+
+  return { idOf, nodes };
+}
+
+/**
+ * 懸空端點投影到近距牆段上（T 接／端點未落在折點時補邊）。
+ */
+function linkDanglingToSegments(
+  content: WallSegment[],
+  idOf: (p: Point) => string,
+  nodes: Map<string, Point>,
+  adj: Map<string, string[]>,
+  joinPx: number,
+) {
+  function addEdge(a: string, b: string) {
+    if (a === b) return;
+    if (!adj.has(a)) adj.set(a, []);
+    if (!adj.has(b)) adj.set(b, []);
+    if (!adj.get(a)!.includes(b)) adj.get(a)!.push(b);
+    if (!adj.get(b)!.includes(a)) adj.get(b)!.push(a);
+  }
+
+  const endpoints: { wall: WallSegment; tip: Point; other: Point }[] = [];
+  for (const w of content) {
+    if (w.points.length < 2) continue;
+    endpoints.push({
+      wall: w,
+      tip: w.points[0],
+      other: w.points[1],
+    });
+    endpoints.push({
+      wall: w,
+      tip: w.points[w.points.length - 1],
+      other: w.points[w.points.length - 2],
+    });
+  }
+
+  for (const ep of endpoints) {
+    const tipId = idOf(ep.tip);
+    const degree = (adj.get(tipId) ?? []).length;
+    if (degree >= 2) continue; // 已銜接
+
+    let best: { t: number; point: Point; wall: WallSegment } | null = null;
+    let bestD = joinPx;
+    for (const w of content) {
+      if (w === ep.wall) continue;
+      for (let i = 1; i < w.points.length; i++) {
+        const a = w.points[i - 1];
+        const b = w.points[i];
+        const hit = closestPointOnSegment(ep.tip, a, b);
+        if (hit.dist < bestD) {
+          bestD = hit.dist;
+          best = { t: hit.t, point: hit.point, wall: w };
+        }
+      }
+    }
+    if (!best || best.t <= 0.02 || best.t >= 0.98) continue;
+    // 在投影處插入虛擬節點並連邊
+    const vid = `v${nodes.size}_${tipId}`;
+    nodes.set(vid, best.point);
+    addEdge(tipId, vid);
+    // 將投影點接到該牆段兩端節點，形成可繞行路徑
+    const aId = idOf(best.wall.points[0]);
+    const bId = idOf(best.wall.points[best.wall.points.length - 1]);
+    addEdge(vid, aId);
+    addEdge(vid, bId);
+  }
+}
+
+function closestPointOnSegment(
+  p: Point,
+  a: Point,
+  b: Point,
+): { point: Point; dist: number; t: number } {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 1e-9) {
+    return { point: { ...a }, dist: distancePx(p, a), t: 0 };
+  }
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  const point = { x: a.x + t * dx, y: a.y + t * dy };
+  return { point, dist: distancePx(p, point), t };
+}
+
+/**
  * 由牆線找出多個閉合環（綠框群組候選）。
- * 單段已閉合折線＋吸附圖簡單環；以面積／IoU 去重。
+ * 端點距離叢集＋吸附圖簡單環；以面積／IoU 去重。
  */
 export function closedPolygonsFromWalls(
   walls: WallSegment[],
-  snapPx = WALL_LOOP_SNAP_PX,
+  joinPx = ENDPOINT_JOIN_PX,
 ): Point[][] {
-  const content = walls.filter((w) => !w.alignGuide);
+  const content = walls.filter((w) => !w.alignGuide && w.points.length >= 2);
   if (content.length === 0) return [];
 
   const candidates: { poly: Point[]; area: number; key: string }[] = [];
 
+  // 單段已閉合折線
   for (const w of content) {
     if (w.points.length < 3) continue;
     const first = w.points[0];
     const last = w.points[w.points.length - 1];
-    if (distancePx(first, last) > snapPx) continue;
+    if (distancePx(first, last) > joinPx) continue;
     const poly =
       distancePx(first, last) < 1e-6 ? w.points.slice(0, -1) : w.points.slice();
     if (poly.length < 3) continue;
@@ -477,42 +651,59 @@ export function closedPolygonsFromWalls(
     candidates.push({
       poly,
       area,
-      key: `seg:${poly.map((p) => snapKey(p, snapPx)).join("|")}`,
+      key: `seg:${poly.map((p) => snapKey(p, WALL_LOOP_SNAP_PX)).join("|")}`,
     });
   }
 
-  const nodes = new Map<string, Point>();
-  const nodeHits = new Map<string, number>();
-  const adj = new Map<string, string[]>();
-
-  function addNode(p: Point): string {
-    const k = snapKey(p, snapPx);
-    const n = (nodeHits.get(k) ?? 0) + 1;
-    nodeHits.set(k, n);
-    const prev = nodes.get(k);
-    if (!prev) nodes.set(k, { x: p.x, y: p.y });
-    else {
-      nodes.set(k, {
-        x: prev.x + (p.x - prev.x) / n,
-        y: prev.y + (p.y - prev.y) / n,
-      });
-    }
-    return k;
+  // 只叢集牆端點（避免平行雙線中段被合併）；折中點另對應近端點或獨立節點
+  const endpoints: Point[] = [];
+  for (const w of content) {
+    endpoints.push(w.points[0], w.points[w.points.length - 1]);
   }
+  const { idOf: idOfEndpoint, nodes } = clusterPointsByDistance(
+    endpoints,
+    joinPx,
+  );
+  let orphanSeq = 0;
+  function idOf(p: Point): string {
+    // 優先落在端點叢集
+    let bestId: string | null = null;
+    let bestD = joinPx;
+    for (const [id, c] of nodes) {
+      if (id.startsWith("v") || id.startsWith("x")) continue;
+      const d = distancePx(p, c);
+      if (d <= bestD) {
+        bestD = d;
+        bestId = id;
+      }
+    }
+    if (bestId) return bestId;
+    // 近端點集合中的原始端點（idOfEndpoint）
+    const via = idOfEndpoint(p);
+    const viaNode = nodes.get(via);
+    if (viaNode && distancePx(p, viaNode) <= joinPx * 1.25) return via;
+    const id = `m${orphanSeq++}`;
+    nodes.set(id, { x: p.x, y: p.y });
+    return id;
+  }
+
+  const adj = new Map<string, string[]>();
 
   function addEdge(a: string, b: string) {
     if (a === b) return;
     if (!adj.has(a)) adj.set(a, []);
     if (!adj.has(b)) adj.set(b, []);
-    adj.get(a)!.push(b);
-    adj.get(b)!.push(a);
+    if (!adj.get(a)!.includes(b)) adj.get(a)!.push(b);
+    if (!adj.get(b)!.includes(a)) adj.get(b)!.push(a);
   }
 
   for (const w of content) {
     for (let i = 1; i < w.points.length; i++) {
-      addEdge(addNode(w.points[i - 1]), addNode(w.points[i]));
+      addEdge(idOf(w.points[i - 1]), idOf(w.points[i]));
     }
   }
+
+  linkDanglingToSegments(content, idOf, nodes, adj, joinPx);
 
   const seen = new Set<string>();
   const keys = [...nodes.keys()];
@@ -550,6 +741,7 @@ export function closedPolygonsFromWalls(
     }
   }
 
+  // 小房間優先，避免被大外框 IoU 擋掉；外框若未重疊仍可留下
   candidates.sort((a, b) => a.area - b.area);
   const picked: Point[][] = [];
   for (const c of candidates) {
@@ -564,13 +756,13 @@ export function closedPolygonsFromWalls(
 }
 
 /**
- * 由牆線段組最大閉合環（端點吸附）。
+ * 由牆線段組最大閉合環（端點距離叢集）。
  */
 export function closedPolygonFromWalls(
   walls: WallSegment[],
-  snapPx = WALL_LOOP_SNAP_PX,
+  joinPx = ENDPOINT_JOIN_PX,
 ): Point[] | null {
-  const all = closedPolygonsFromWalls(walls, snapPx);
+  const all = closedPolygonsFromWalls(walls, joinPx);
   if (all.length === 0) return null;
   let best = all[0];
   let bestArea = polygonAreaPx2(best);
