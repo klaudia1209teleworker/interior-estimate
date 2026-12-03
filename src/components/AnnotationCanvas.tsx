@@ -116,12 +116,30 @@ interface Props {
   selectedWallId: string | null;
   /** 長度標籤小數位數（drawingMeta.lengthDecimalPlaces） */
   lengthDecimals?: 2 | 3;
+  /** 圖層顯示：紫辨識區／綠空間／紅藍牆 */
+  layerVisibility?: LayerVisibility;
   onSelectWall: (id: string | null) => void;
   onAnnotationChange: (next: AnnotationRecord) => void;
   onScaleChange: (scale: ScaleCalibration) => void;
   /** 縮放比例變更（0–1 起算的絕對 zoom，非百分比） */
   onZoomChange?: (zoom: number) => void;
 }
+
+/** 控制列可切換的標註圖層 */
+export interface LayerVisibility {
+  /** 1 圖片識別區（紫） */
+  recognition: boolean;
+  /** 2 空間（綠） */
+  spaces: boolean;
+  /** 3 牆面（紅藍） */
+  walls: boolean;
+}
+
+export const DEFAULT_LAYER_VISIBILITY: LayerVisibility = {
+  recognition: true,
+  spaces: true,
+  walls: true,
+};
 
 export interface AnnotationCanvasHandle {
   zoomIn: () => void;
@@ -235,6 +253,7 @@ function paint(
     alignMode: boolean;
     showAlignGuides: boolean;
     lengthDecimals?: 2 | 3;
+    layerVisibility: LayerVisibility;
   },
 ) {
   const ctx = canvas.getContext("2d");
@@ -284,6 +303,7 @@ function paint(
     alignMode,
     showAlignGuides,
     lengthDecimals = 2,
+    layerVisibility,
   } = props;
 
   ctx.save();
@@ -324,13 +344,17 @@ function paint(
     ctx.fillText("請先上傳平面圖", 24, 40);
   }
 
-  // 紫＝辨識區；綠＝區域群組。鎖定者沉底先畫；牆線在其上
+  // 紫＝辨識區；綠＝空間群組。依圖層開關；鎖定者沉底先畫；牆線在其上
   const floorsOrdered = [
     ...annotation.floors.filter((f) => f.locked && isRecognitionFloor(f)),
     ...annotation.floors.filter((f) => f.locked && isGroupFloor(f)),
     ...annotation.floors.filter((f) => !f.locked && isRecognitionFloor(f)),
     ...annotation.floors.filter((f) => !f.locked && isGroupFloor(f)),
-  ];
+  ].filter((f) =>
+    isRecognitionFloor(f)
+      ? layerVisibility.recognition
+      : layerVisibility.spaces,
+  );
   for (const floor of floorsOrdered) {
     if (floor.points.length < 2) continue;
     const isGroup = isGroupFloor(floor);
@@ -445,8 +469,10 @@ function paint(
 
   for (const wall of annotation.walls) {
     if (wall.points.length < 2) continue;
-    // 對齊輔助線：僅對齊微調且未疊加時顯示；內容牆永遠保留
+    // 對齊輔助線：僅對齊微調且未疊加時顯示
     if (wall.alignGuide && !showAlignGuides) continue;
+    // 內容牆受圖層「牆面」開關控制
+    if (!wall.alignGuide && !layerVisibility.walls) continue;
     const selected = wall.id === selectedWallId;
     const isGuide = Boolean(wall.alignGuide);
     ctx.beginPath();
@@ -603,6 +629,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       metersPerPixel,
       selectedWallId,
       lengthDecimals = 2,
+      layerVisibility = DEFAULT_LAYER_VISIBILITY,
       onSelectWall,
       onAnnotationChange,
       onScaleChange,
@@ -666,6 +693,25 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     useEffect(() => {
       if (selectedWallId) setSelectedFloorId(null);
     }, [selectedWallId]);
+
+    // 隱藏圖層時清掉對應選取
+    useEffect(() => {
+      if (!layerVisibility.walls && selectedWallId) onSelectWall(null);
+    }, [layerVisibility.walls, selectedWallId, onSelectWall]);
+    useEffect(() => {
+      if (!selectedFloorId) return;
+      const f = annotation.floors.find((x) => x.id === selectedFloorId);
+      if (!f) return;
+      const show = isRecognitionFloor(f)
+        ? layerVisibility.recognition
+        : layerVisibility.spaces;
+      if (!show) setSelectedFloorId(null);
+    }, [
+      annotation.floors,
+      layerVisibility.recognition,
+      layerVisibility.spaces,
+      selectedFloorId,
+    ]);
 
     useEffect(() => {
       if (!alignMode || !alignGuideDraw) setGuideDraft([]);
@@ -935,6 +981,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         alignMode,
         showAlignGuides,
         lengthDecimals,
+        layerVisibility,
       });
     }, [
       alignMode,
@@ -944,6 +991,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       imageHeight,
       imageWidth,
       imgVersion,
+      layerVisibility,
       lengthDecimals,
       metersPerPixel,
       overlayImages,
@@ -996,6 +1044,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           alignMode,
           showAlignGuides,
           lengthDecimals,
+          layerVisibility,
         });
       };
       const ro = new ResizeObserver(() => repaint());
@@ -1012,6 +1061,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       hover,
       imageHeight,
       imageWidth,
+      layerVisibility,
       lengthDecimals,
       metersPerPixel,
       overlayImages,
@@ -1215,11 +1265,17 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       if (tool === "select") {
         const ann = annotationRef.current;
 
-        // 0) 已選綠框：框線上「鎖定」按鈕
+        // 0) 已選框：框線上「鎖定」按鈕（圖層開啟時）
         if (selectedFloorId) {
           const selectedFloor = ann.floors.find((f) => f.id === selectedFloorId);
+          const floorVisible =
+            selectedFloor &&
+            (isRecognitionFloor(selectedFloor)
+              ? layerVisibility.recognition
+              : layerVisibility.spaces);
           if (
             selectedFloor &&
+            floorVisible &&
             !selectedFloor.locked &&
             hitTestFloorLockButton(selectedFloor, pt, view.zoom)
           ) {
@@ -1237,7 +1293,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         }
 
         // 1) 已選牆端點
-        if (selectedWallId) {
+        if (selectedWallId && layerVisibility.walls) {
           const selected = ann.walls.find((w) => w.id === selectedWallId);
           if (selected && (!selected.alignGuide || showAlignGuides)) {
             const vi = hitTestWallVertex(selected, pt, vertexTol);
@@ -1254,8 +1310,11 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           }
         }
 
-        // 2) 牆線（優先於綠框邊控點，避免大綠框吃掉牆）
-        const wallHit = hitTestWall(ann.walls, pt, wallTol, {
+        // 2) 牆線（優先於框控點；受牆面圖層開關）
+        const wallsForHit = ann.walls.filter((w) =>
+          w.alignGuide ? showAlignGuides : layerVisibility.walls,
+        );
+        const wallHit = hitTestWall(wallsForHit, pt, wallTol, {
           includeAlignGuides: showAlignGuides,
         });
         if (wallHit) {
@@ -1270,12 +1329,17 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           return;
         }
 
-        // 3) 已選綠框控點（僅未鎖定；未點到牆時）
+        // 3) 已選框控點（僅未鎖定；圖層開啟）
         if (selectedFloorId) {
           const selected = ann.floors.find(
             (f) => f.id === selectedFloorId && !f.locked,
           );
-          if (selected) {
+          const selVisible =
+            selected &&
+            (isRecognitionFloor(selected)
+              ? layerVisibility.recognition
+              : layerVisibility.spaces);
+          if (selected && selVisible) {
             const handle = hitTestFloorHandle(selected, pt, floorHandleTol);
             if (handle?.kind === "vertex") {
               floorDrag.current = {
@@ -1299,8 +1363,13 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           }
         }
 
-        // 4) 綠框本體
-        const floorHit = hitTestFloor(ann.floors, pt, floorHandleTol);
+        // 4) 框本體（僅顯示中的圖層）
+        const floorsForHit = ann.floors.filter((f) =>
+          isRecognitionFloor(f)
+            ? layerVisibility.recognition
+            : layerVisibility.spaces,
+        );
+        const floorHit = hitTestFloor(floorsForHit, pt, floorHandleTol);
         if (floorHit) {
           setSelectedFloorId(floorHit.id);
           onSelectWall(null);

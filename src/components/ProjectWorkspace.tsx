@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AnnotationCanvas,
+  DEFAULT_LAYER_VISIBILITY,
   type AnnotationCanvasHandle,
+  type LayerVisibility,
   type OverlayPageImage,
 } from "@/components/AnnotationCanvas";
 import { AreaSummaryPanel } from "@/components/AreaSummaryPanel";
@@ -80,6 +82,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   } = useProjectWorkspace(projectId);
 
   const [tool, setTool] = useState<EditorTool>("select");
+  const [layerVisibility, setLayerVisibility] = useState<LayerVisibility>(
+    DEFAULT_LAYER_VISIBILITY,
+  );
   /** 預設開「圖面基本資料」以便上傳／填比例 */
   const [tab, setTab] = useState<SideTab>("meta");
   const [autoMsg, setAutoMsg] = useState<string | null>(null);
@@ -478,6 +483,39 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:inline-block"
               aria-hidden
             />
+            <span className="text-[10px] font-medium text-slate-600">圖層</span>
+            {(
+              [
+                ["recognition", "識別區", "紫", "border-violet-600 bg-violet-600 text-white", "border-violet-300 bg-violet-50 text-violet-900"],
+                ["spaces", "空間", "綠", "border-emerald-600 bg-emerald-600 text-white", "border-emerald-300 bg-emerald-50 text-emerald-900"],
+                ["walls", "牆面", "紅藍", "border-slate-700 bg-slate-800 text-white", "border-slate-300 bg-white text-slate-800"],
+              ] as const
+            ).map(([key, label, tint, onCls, offCls]) => {
+              const on = layerVisibility[key];
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  title={`顯示／隱藏${label}（${tint}）`}
+                  aria-pressed={on}
+                  className={`rounded border px-2 py-1 text-[11px] font-medium ${
+                    on ? onCls : offCls
+                  }`}
+                  onClick={() =>
+                    setLayerVisibility((prev) => ({
+                      ...prev,
+                      [key]: !prev[key],
+                    }))
+                  }
+                >
+                  {on ? "●" : "○"} {label}
+                </button>
+              );
+            })}
+            <span
+              className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:inline-block"
+              aria-hidden
+            />
             <button
               type="button"
               disabled={!annotation}
@@ -575,6 +613,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                   }
                   tool={canAnnotate && !alignMode ? tool : "select"}
                   annotation={annotation}
+                  layerVisibility={layerVisibility}
                   scale={floorPlan?.scale}
                   wallHeightM={project.defaultWallHeightM}
                   metersPerPixel={metersPerPixel}
