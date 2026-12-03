@@ -1564,7 +1564,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
                 : tool === "select"
                   ? "選取：點牆可拖／拉端點；雙擊改長度 · Space＋拖曳平移 · 紫＝辨識區、綠＝群組（可鎖定）"
                   : tool === "interiorWall" || tool === "exteriorWall"
-                    ? "畫牆：拖曳或點兩下成一段；右側也可新增 · Space＋拖曳平移"
+                    ? "畫牆：拖曳或點兩下成一段；右側底部也可新增 · Space＋拖曳平移"
                     : "Space＋拖曳平移 · ＋／－縮放 · Enter／雙擊完成 · Esc 取消"}
         </div>
       </div>

@@ -14,8 +14,6 @@ interface Props {
   selectedWallId: string | null;
   /** 長度顯示小數位數（來自 drawingMeta） */
   lengthDecimals?: 2 | 3;
-  canAdd?: boolean;
-  onAddWall?: (kind: WallKind) => void;
   onSelectWall: (id: string | null) => void;
   onWallsChange: (walls: WallSegment[]) => void;
 }
@@ -29,8 +27,6 @@ export function WallListPanel({
   metersPerPixel,
   selectedWallId,
   lengthDecimals = 2,
-  canAdd = false,
-  onAddWall,
   onSelectWall,
   onWallsChange,
 }: Props) {
@@ -76,26 +72,8 @@ export function WallListPanel({
     <section className="space-y-2">
       <h2 className="text-sm font-semibold text-slate-800">牆段長度</h2>
       <p className="text-[11px] leading-relaxed text-slate-600">
-        可由此新增線條（出現在圖心，再拖到定位）；圖上點選會同步選中此處。可切換主牆（紅）／一般牆（藍）。
+        圖上點選會同步選中此處；可切換主牆（紅）／一般牆（藍）。新增線條請用右側底部懸浮鈕。
       </p>
-      <div className="flex flex-wrap gap-1.5">
-        <button
-          type="button"
-          disabled={!canAdd || !onAddWall}
-          className="rounded border border-red-700 bg-red-700 px-2 py-1 text-[11px] font-medium text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-40"
-          onClick={() => onAddWall?.("exterior")}
-        >
-          ＋ 新增主牆（紅）
-        </button>
-        <button
-          type="button"
-          disabled={!canAdd || !onAddWall}
-          className="rounded border border-blue-700 bg-blue-700 px-2 py-1 text-[11px] font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-40"
-          onClick={() => onAddWall?.("interior")}
-        >
-          ＋ 新增一般牆（藍）
-        </button>
-      </div>
       {metersPerPixel == null && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
           尚未有比例時僅能手動輸入長度；完成圖面基本資料或比例尺後可自動推算。
@@ -103,7 +81,7 @@ export function WallListPanel({
       )}
       {walls.length === 0 ? (
         <p className="text-xs text-slate-600">
-          尚無牆段。請按上方新增，或用工具列主牆／一般牆在圖上拖曳畫線。
+          尚無牆段。請用右側底部「新增主牆／一般牆」，或工具列在圖上拖曳畫線。
         </p>
       ) : (
         <ul className="space-y-2">

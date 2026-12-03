@@ -725,8 +725,6 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                   metersPerPixel={metersPerPixel}
                   selectedWallId={selectedWallId}
                   lengthDecimals={lengthDecimals}
-                  canAdd={canAnnotate}
-                  onAddWall={addWallFromPanel}
                   onSelectWall={(id) => {
                     setSelectedWallId(id);
                     if (id) setTool("select");
@@ -820,6 +818,46 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 onChange={(next) => void persistProject(next)}
               />
             )}
+          </div>
+          {/* 新增線條：懸浮於右側欄底部（不隨分頁內容捲走） */}
+          <div className="shrink-0 border-t border-slate-200 bg-white/95 p-2 shadow-[0_-6px_16px_rgba(15,23,42,0.06)] backdrop-blur-sm">
+            <p className="mb-1.5 text-[10px] text-slate-500">
+              新增線條（出現於圖心，再拖到定位）
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={!canAnnotate}
+                title={
+                  canAnnotate
+                    ? "新增主牆於圖心"
+                    : "請先完成圖面基本資料"
+                }
+                className="min-w-0 flex-1 rounded border border-red-700 bg-red-700 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-40"
+                onClick={() => {
+                  setTab("plan");
+                  addWallFromPanel("exterior");
+                }}
+              >
+                ＋ 主牆（紅）
+              </button>
+              <button
+                type="button"
+                disabled={!canAnnotate}
+                title={
+                  canAnnotate
+                    ? "新增一般牆於圖心"
+                    : "請先完成圖面基本資料"
+                }
+                className="min-w-0 flex-1 rounded border border-blue-700 bg-blue-700 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-40"
+                onClick={() => {
+                  setTab("plan");
+                  addWallFromPanel("interior");
+                }}
+              >
+                ＋ 一般牆（藍）
+              </button>
+            </div>
           </div>
         </aside>
       </div>
