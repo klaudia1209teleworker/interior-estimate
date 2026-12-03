@@ -67,7 +67,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     persistAnnotation,
   } = useProjectWorkspace(projectId);
 
-  const [tool, setTool] = useState<EditorTool>("pan");
+  const [tool, setTool] = useState<EditorTool>("select");
   const [tab, setTab] = useState<SideTab>("plan");
   const [autoMsg, setAutoMsg] = useState<string | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);

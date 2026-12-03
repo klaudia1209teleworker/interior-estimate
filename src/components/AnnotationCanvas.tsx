@@ -66,6 +66,12 @@ type WallDrag =
       origPoints: Point[];
     };
 
+/** 螢幕像素容差 → 影像座標（牆線需比綠框邊控點更容易點到） */
+const WALL_HIT_SCREEN_PX = 18;
+const FLOOR_HANDLE_SCREEN_PX = 10;
+const WALL_VERTEX_SCREEN_PX = 14;
+const STROKE_DRAG_MIN_SCREEN_PX = 10;
+
 export interface OverlayPageImage {
   page: number;
   url: string;
@@ -212,6 +218,7 @@ function paint(
     scale?: ScaleCalibration;
     draftPoints: Point[];
     hover: Point | null;
+    strokeStart: Point | null;
     scaleDraft: Point | null;
     tool: EditorTool;
     view: ViewState;
@@ -257,6 +264,7 @@ function paint(
     scale,
     draftPoints,
     hover,
+    strokeStart,
     scaleDraft,
     tool,
     pageAlignment,
@@ -440,7 +448,16 @@ function paint(
   }
 
   const live = [...draftPoints];
-  if (hover && live.length > 0 && tool !== "pan" && tool !== "select" && !alignMode) {
+  if (strokeStart && hover && !alignMode) {
+    live.length = 0;
+    live.push(strokeStart, hover);
+  } else if (
+    hover &&
+    live.length > 0 &&
+    !alignMode &&
+    tool !== "pan" &&
+    tool !== "select"
+  ) {
     live.push(hover);
   }
   if (live.length > 0) {
@@ -555,9 +572,18 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     } | null>(null);
     const floorDrag = useRef<FloorDrag | null>(null);
     const wallDrag = useRef<WallDrag | null>(null);
+    const strokeDrag = useRef<{
+      kind: "interior" | "exterior";
+      start: Point;
+      moved: boolean;
+    } | null>(null);
+    const annotationRef = useRef(annotation);
+    annotationRef.current = annotation;
     const [selectedFloorId, setSelectedFloorId] = useState<string | null>(null);
     const [hover, setHover] = useState<Point | null>(null);
     const [guideDraft, setGuideDraft] = useState<Point[]>([]);
+    /** 拖曳畫牆時起點（供即時預覽） */
+    const [strokeStart, setStrokeStart] = useState<Point | null>(null);
 
     useEffect(() => {
       if (selectedWallId) setSelectedFloorId(null);
@@ -569,28 +595,27 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
 
     function updateFloorPoints(id: string, points: Point[]) {
       if (!isPolygonEditable(points)) return;
+      const ann = annotationRef.current;
       onAnnotationChange({
-        ...annotation,
-        floors: annotation.floors.map((f) =>
-          f.id === id ? { ...f, points } : f,
-        ),
+        ...ann,
+        floors: ann.floors.map((f) => (f.id === id ? { ...f, points } : f)),
         updatedAt: Date.now(),
       });
     }
 
     function updateWallPoints(id: string, points: Point[]) {
       if (points.length < 2) return;
+      const ann = annotationRef.current;
       onAnnotationChange({
-        ...annotation,
-        walls: annotation.walls.map((w) =>
-          w.id === id ? { ...w, points } : w,
-        ),
+        ...ann,
+        walls: ann.walls.map((w) => (w.id === id ? { ...w, points } : w)),
         updatedAt: Date.now(),
       });
     }
 
     function commitAlignGuide(points: Point[]) {
       if (points.length < 2) return;
+      const ann = annotationRef.current;
       const guide: WallSegment = {
         id: newId(),
         kind: "interior",
@@ -601,11 +626,42 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         label: "對齊輔助線",
       };
       onAnnotationChange({
-        ...annotation,
-        walls: [...annotation.walls, guide],
+        ...ann,
+        walls: [...ann.walls, guide],
         updatedAt: Date.now(),
       });
       setGuideDraft([]);
+    }
+
+    function editWallLength(wallId: string) {
+      const ann = annotationRef.current;
+      const wall = ann.walls.find((w) => w.id === wallId);
+      if (!wall || wall.alignGuide) return;
+      const scaled = wallScaledLengthM(wall, metersPerPixel);
+      const def =
+        wall.lengthOverrideM != null && wall.lengthOverrideM > 0
+          ? wall.lengthOverrideM.toFixed(2)
+          : scaled != null && scaled > 0
+            ? scaled.toFixed(2)
+            : "";
+      const raw = window.prompt(
+        "此牆段實際長度（公尺）？\n確定＝覆寫；留空＝改回比例推算；取消＝不修改",
+        def,
+      );
+      if (raw == null) return;
+      const lengthOverrideM =
+        raw.trim() === ""
+          ? undefined
+          : Number.isFinite(Number(raw)) && Number(raw) > 0
+            ? Number(raw)
+            : wall.lengthOverrideM;
+      onAnnotationChange({
+        ...ann,
+        walls: ann.walls.map((w) =>
+          w.id === wallId ? { ...w, lengthOverrideM } : w,
+        ),
+        updatedAt: Date.now(),
+      });
     }
 
     function applyView(next: ViewState) {
@@ -729,6 +785,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         scale,
         draftPoints,
         hover,
+        strokeStart,
         scaleDraft,
         tool,
         view,
@@ -757,6 +814,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       selectedFloorId,
       selectedWallId,
       showAlignGuides,
+      strokeStart,
       tool,
       view,
     ]);
@@ -784,6 +842,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           scale,
           draftPoints,
           hover,
+          strokeStart,
           scaleDraft,
           tool,
           view,
@@ -813,6 +872,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       selectedFloorId,
       selectedWallId,
       showAlignGuides,
+      strokeStart,
       tool,
       view,
     ]);
@@ -837,6 +897,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
 
     function commitWall(points: Point[], kind: "interior" | "exterior") {
       if (points.length < 2) return;
+      const ann = annotationRef.current;
       const draftWall: WallSegment = {
         id: newId(),
         kind,
@@ -851,8 +912,8 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         lengthOverrideM: override,
       };
       onAnnotationChange({
-        ...annotation,
-        walls: [...annotation.walls, wall],
+        ...ann,
+        walls: [...ann.walls, wall],
         updatedAt: Date.now(),
       });
       onSelectWall(wall.id);
@@ -860,14 +921,15 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
 
     function commitFloor(points: Point[]) {
       if (points.length < 3) return;
+      const ann = annotationRef.current;
       const floor: FloorPolygon = {
         id: newId(),
         points,
         draft: false,
       };
       onAnnotationChange({
-        ...annotation,
-        floors: [...annotation.floors, floor],
+        ...ann,
+        floors: [...ann.floors, floor],
         updatedAt: Date.now(),
       });
     }
@@ -891,6 +953,8 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           setDraftPoints([]);
           setScaleDraft(null);
           setGuideDraft([]);
+          setStrokeStart(null);
+          strokeDrag.current = null;
           floorDrag.current = null;
           wallDrag.current = null;
           if (!alignMode) {
@@ -950,9 +1014,13 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     const onPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
+      if (e.button !== 0 && e.button !== 1) return;
       canvas.setPointerCapture(e.pointerId);
 
       const pt = canvasToImage(e.clientX, e.clientY, canvas, view);
+      const wallTol = WALL_HIT_SCREEN_PX / view.zoom;
+      const vertexTol = WALL_VERTEX_SCREEN_PX / view.zoom;
+      const floorHandleTol = FLOOR_HANDLE_SCREEN_PX / view.zoom;
 
       // 對齊模式：畫輔助線 或 平移底圖
       if (alignMode) {
@@ -982,16 +1050,16 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         return;
       }
 
-      const handleTol = 10 / view.zoom;
-      const edgeTol = 8 / view.zoom;
-
       if (tool === "select") {
-        // 已選牆：優先頂點（拖改端點）
+        const ann = annotationRef.current;
+
+        // 1) 已選牆端點
         if (selectedWallId) {
-          const selected = annotation.walls.find((w) => w.id === selectedWallId);
+          const selected = ann.walls.find((w) => w.id === selectedWallId);
           if (selected && (!selected.alignGuide || showAlignGuides)) {
-            const vi = hitTestWallVertex(selected, pt, handleTol);
+            const vi = hitTestWallVertex(selected, pt, vertexTol);
             if (vi != null) {
+              setSelectedFloorId(null);
               wallDrag.current = {
                 mode: "vertex",
                 id: selected.id,
@@ -1003,13 +1071,27 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           }
         }
 
-        // 已選綠框：角／邊控制點
+        // 2) 牆線（優先於綠框邊控點，避免大綠框吃掉牆）
+        const wallHit = hitTestWall(ann.walls, pt, wallTol, {
+          includeAlignGuides: showAlignGuides,
+        });
+        if (wallHit) {
+          setSelectedFloorId(null);
+          onSelectWall(wallHit.id);
+          wallDrag.current = {
+            mode: "move",
+            id: wallHit.id,
+            start: pt,
+            origPoints: wallHit.points.map((p) => ({ ...p })),
+          };
+          return;
+        }
+
+        // 3) 已選綠框控點（僅在未點到牆時）
         if (selectedFloorId) {
-          const selected = annotation.floors.find(
-            (f) => f.id === selectedFloorId,
-          );
+          const selected = ann.floors.find((f) => f.id === selectedFloorId);
           if (selected) {
-            const handle = hitTestFloorHandle(selected, pt, handleTol);
+            const handle = hitTestFloorHandle(selected, pt, floorHandleTol);
             if (handle?.kind === "vertex") {
               floorDrag.current = {
                 mode: "vertex",
@@ -1032,23 +1114,8 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           }
         }
 
-        // 牆線優先於綠框填色（綠框內仍可點選牆）
-        const wallHit = hitTestWall(annotation.walls, pt, edgeTol, {
-          includeAlignGuides: showAlignGuides,
-        });
-        if (wallHit) {
-          setSelectedFloorId(null);
-          onSelectWall(wallHit.id);
-          wallDrag.current = {
-            mode: "move",
-            id: wallHit.id,
-            start: pt,
-            origPoints: wallHit.points.map((p) => ({ ...p })),
-          };
-          return;
-        }
-
-        const floorHit = hitTestFloor(annotation.floors, pt, edgeTol);
+        // 4) 綠框本體
+        const floorHit = hitTestFloor(ann.floors, pt, floorHandleTol);
         if (floorHit) {
           setSelectedFloorId(floorHit.id);
           onSelectWall(null);
@@ -1082,7 +1149,15 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         return;
       }
 
-      if (tool === "interiorWall" || tool === "exteriorWall" || tool === "floor") {
+      if (tool === "interiorWall" || tool === "exteriorWall") {
+        const kind = tool === "interiorWall" ? "interior" : "exterior";
+        strokeDrag.current = { kind, start: pt, moved: false };
+        setStrokeStart(pt);
+        setHover(pt);
+        return;
+      }
+
+      if (tool === "floor") {
         setDraftPoints((prev) => [...prev, pt]);
       }
     };
@@ -1090,6 +1165,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     const onPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
+      const pt = canvasToImage(e.clientX, e.clientY, canvas, view);
 
       if (alignMode && alignDrag.current && onAlignDraftChange) {
         const start = alignDrag.current;
@@ -1103,11 +1179,11 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         return;
       }
 
-      const start = panStart.current;
-      if (panning && start) {
-        const dx = e.clientX - start.x;
-        const dy = e.clientY - start.y;
-        const { ox, oy } = start;
+      const pan = panStart.current;
+      if (panning && pan) {
+        const dx = e.clientX - pan.x;
+        const dy = e.clientY - pan.y;
+        const { ox, oy } = pan;
         setView((v) => ({
           ...v,
           offsetX: ox + dx,
@@ -1116,9 +1192,9 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         return;
       }
 
+      // 拖牆：不依賴 tool 字串（避免 re-render 期間被誤判）
       const wdrag = wallDrag.current;
-      if (wdrag && tool === "select") {
-        const pt = canvasToImage(e.clientX, e.clientY, canvas, view);
+      if (wdrag) {
         if (wdrag.mode === "move") {
           updateWallPoints(
             wdrag.id,
@@ -1138,8 +1214,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       }
 
       const drag = floorDrag.current;
-      if (drag && tool === "select") {
-        const pt = canvasToImage(e.clientX, e.clientY, canvas, view);
+      if (drag) {
         if (drag.mode === "move") {
           updateFloorPoints(
             drag.id,
@@ -1168,10 +1243,34 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         return;
       }
 
-      setHover(canvasToImage(e.clientX, e.clientY, canvas, view));
+      const stroke = strokeDrag.current;
+      if (stroke) {
+        const minPx = STROKE_DRAG_MIN_SCREEN_PX / view.zoom;
+        if (distancePx(stroke.start, pt) >= minPx) stroke.moved = true;
+        setHover(pt);
+        return;
+      }
+
+      setHover(pt);
     };
 
-    const onPointerUp = () => {
+    const onPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+      const canvas = canvasRef.current;
+      const stroke = strokeDrag.current;
+      if (stroke && canvas) {
+        const end = canvasToImage(e.clientX, e.clientY, canvas, view);
+        const minPx = STROKE_DRAG_MIN_SCREEN_PX / view.zoom;
+        if (stroke.moved && distancePx(stroke.start, end) >= minPx) {
+          commitWall([stroke.start, end], stroke.kind);
+          setDraftPoints([]);
+        } else {
+          // 點擊：折線加點（Enter／雙擊完成）
+          setDraftPoints((prev) => [...prev, stroke.start]);
+        }
+        strokeDrag.current = null;
+        setStrokeStart(null);
+      }
+
       setPanning(false);
       panStart.current = null;
       alignDrag.current = null;
@@ -1204,6 +1303,10 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
               commitAlignGuide(guideDraft);
               return;
             }
+            if (tool === "select" && selectedWallId) {
+              editWallLength(selectedWallId);
+              return;
+            }
             if (!alignMode) finishDraft();
           }}
         />
@@ -1213,8 +1316,10 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
             : alignMode
               ? "對齊模式：拖曳平移底圖 · 滾輪縮放底圖 · 完成後請按「鎖定對齊」"
               : tool === "select"
-                ? "選取：牆線可拖移／拉端點（紅＝主牆、藍＝一般牆）· 綠框可拖／拉角邊 · Delete 刪除"
-                : "請用工具列 ＋／－ 縮放 · Alt／中鍵平移 · Enter／雙擊完成 · Esc 取消"}
+                ? "選取：點牆可拖整段／拉端點；雙擊牆改長度（紅＝主牆、藍＝一般牆）· 綠框可拖／拉角邊"
+                : tool === "interiorWall" || tool === "exteriorWall"
+                  ? "畫牆：拖曳拉一段，或多次點選後 Enter／雙擊完成折線"
+                  : "請用工具列 ＋／－ 縮放 · Alt／中鍵平移 · Enter／雙擊完成 · Esc 取消"}
         </div>
       </div>
     );
