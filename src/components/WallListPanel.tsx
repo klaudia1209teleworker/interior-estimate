@@ -16,7 +16,7 @@ interface Props {
 }
 
 function kindLabel(kind: WallSegment["kind"]): string {
-  return kind === "exterior" ? "外牆" : "內牆";
+  return kind === "exterior" ? "主牆" : "一般牆";
 }
 
 export function WallListPanel({
@@ -35,7 +35,7 @@ export function WallListPanel({
     );
   }
 
-  const walls = annotation.walls;
+  const walls = annotation.walls.filter((w) => !w.alignGuide);
 
   function patchWall(id: string, patch: Partial<WallSegment>) {
     onWallsChange(
@@ -60,7 +60,9 @@ export function WallListPanel({
         </p>
       )}
       {walls.length === 0 ? (
-        <p className="text-xs text-slate-500">尚無牆段。請用「外牆／內牆」工具劃線。</p>
+        <p className="text-xs text-slate-600">
+          尚無牆段。請用「主牆（紅）／一般牆（藍）」工具劃線。
+        </p>
       ) : (
         <ul className="space-y-2">
           {walls.map((w, index) => {

@@ -17,7 +17,7 @@ import { PaymentPanel } from "@/components/PaymentPanel";
 import { UploadPanel } from "@/components/UploadPanel";
 import { WallListPanel } from "@/components/WallListPanel";
 import { useProjectWorkspace } from "@/hooks/useProjectWorkspace";
-import { resolveMetersPerPixel } from "@/lib/area";
+import { resolveMetersPerPixel, stripAlignGuides } from "@/lib/area";
 import { runLocalAutoDraft } from "@/lib/auto-draft";
 import {
   describeDrawingMeta,
@@ -37,8 +37,8 @@ const TOOLS: { id: EditorTool; label: string }[] = [
   { id: "pan", label: "平移" },
   { id: "select", label: "選取" },
   { id: "scale", label: "比例尺" },
-  { id: "exteriorWall", label: "外牆" },
-  { id: "interiorWall", label: "內牆" },
+  { id: "exteriorWall", label: "主牆" },
+  { id: "interiorWall", label: "一般牆" },
   { id: "floor", label: "地板" },
 ];
 
@@ -74,6 +74,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   const [zoomPct, setZoomPct] = useState(100);
   const [selectedWallId, setSelectedWallId] = useState<string | null>(null);
   const [alignMode, setAlignMode] = useState(false);
+  const [alignGuideDraw, setAlignGuideDraw] = useState(false);
   const [alignDraft, setAlignDraft] = useState<PageAlignment | null>(null);
   const [overlayImages, setOverlayImages] = useState<OverlayPageImage[]>([]);
   const [pageBusy, setPageBusy] = useState(false);
@@ -90,7 +91,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   const draftCount = useMemo(() => {
     if (!annotation) return 0;
     return (
-      annotation.walls.filter((w) => w.draft).length +
+      annotation.walls.filter((w) => w.draft && !w.alignGuide).length +
       annotation.floors.filter((f) => f.draft).length
     );
   }, [annotation]);
@@ -263,8 +264,16 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       setTab("plan");
       return;
     }
-    if (alignMode) setAlignMode(false);
+    if (alignMode) {
+      setAlignMode(false);
+      setAlignGuideDraw(false);
+    }
     setTool(next);
+  }
+
+  function clearAlignGuides() {
+    if (!annotation) return;
+    void persistAnnotation(stripAlignGuides(annotation));
   }
 
   /**
@@ -310,7 +319,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       await persistAnnotation({
         ...currentAnn,
         walls: [
-          ...currentAnn.walls.filter((w) => !w.draft),
+          ...currentAnn.walls.filter((w) => !w.draft || w.alignGuide),
           ...result.walls,
         ],
         floors: [
@@ -475,6 +484,10 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 overlayImages={overlayImages}
                 alignMode={alignMode}
                 onAlignDraftChange={(next) => setAlignDraft(next)}
+                alignGuideDraw={alignGuideDraw}
+                showAlignGuides={
+                  alignMode && (floorPlan?.overlayPages?.length ?? 0) === 0
+                }
                 tool={canAnnotate && !alignMode ? tool : "pan"}
                 annotation={annotation}
                 scale={floorPlan?.scale}
@@ -549,10 +562,23 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                   <PageLayersPanel
                     floorPlan={floorPlan}
                     alignMode={alignMode}
+                    alignGuideDraw={alignGuideDraw}
                     alignDraft={alignDraft}
-                    onAlignModeChange={setAlignMode}
+                    onAlignModeChange={(on) => {
+                      setAlignMode(on);
+                      if (!on) setAlignGuideDraw(false);
+                    }}
+                    onAlignGuideDrawChange={setAlignGuideDraw}
                     onAlignDraftChange={setAlignDraft}
-                    onSave={(next) => void saveFloorPlanWithLayers(next)}
+                    onClearAlignGuides={clearAlignGuides}
+                    onSave={(next) => {
+                      const hadOverlay =
+                        (floorPlan.overlayPages?.length ?? 0) > 0;
+                      const willOverlay =
+                        (next.overlayPages?.length ?? 0) > 0;
+                      if (!hadOverlay && willOverlay) clearAlignGuides();
+                      void saveFloorPlanWithLayers(next);
+                    }}
                     onChangePage={(page) => void changePage(page)}
                   />
                 )}

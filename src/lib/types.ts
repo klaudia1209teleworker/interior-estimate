@@ -57,6 +57,12 @@ export interface WallSegment {
   lengthOverrideM?: number;
   draft?: boolean;
   label?: string;
+  /**
+   * 對齊輔助線（僅對齊微調用，非內容牆）。
+   * 疊加他頁或對齊完成後應隱藏／清除；不計入面積。
+   * 未設或 false＝內容標註（主牆／一般牆）。
+   */
+  alignGuide?: boolean;
 }
 
 export interface FloorPolygon {

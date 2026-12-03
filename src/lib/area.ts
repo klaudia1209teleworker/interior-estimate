@@ -133,15 +133,51 @@ export function hitTestWall(
   walls: WallSegment[],
   p: Point,
   thresholdPx: number,
+  opts?: { includeAlignGuides?: boolean },
 ): WallSegment | null {
   let best: WallSegment | null = null;
   let bestDist = thresholdPx;
   for (const w of walls) {
     if (w.points.length < 2) continue;
+    if (w.alignGuide && !opts?.includeAlignGuides) continue;
     const d = distPointToPolylinePx(p, w.points);
     if (d <= bestDist) {
       bestDist = d;
       best = w;
+    }
+  }
+  return best;
+}
+
+/** 內容牆（排除對齊輔助線） */
+export function contentWalls(walls: WallSegment[]): WallSegment[] {
+  return walls.filter((w) => !w.alignGuide);
+}
+
+/** 清除對齊輔助線，保留內容牆 */
+export function stripAlignGuides(
+  annotation: AnnotationRecord,
+): AnnotationRecord {
+  return {
+    ...annotation,
+    walls: contentWalls(annotation.walls),
+    updatedAt: Date.now(),
+  };
+}
+
+/** 命中牆段頂點（用於拖曳修改端點） */
+export function hitTestWallVertex(
+  wall: WallSegment,
+  p: Point,
+  thresholdPx: number,
+): number | null {
+  let best: number | null = null;
+  let bestDist = thresholdPx;
+  for (let i = 0; i < wall.points.length; i++) {
+    const d = distancePx(p, wall.points[i]);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = i;
     }
   }
   return best;
@@ -308,9 +344,10 @@ export function computeAreaSummary(
   } else if (planOrScale) {
     mPerPx = resolveMetersPerPixel(planOrScale);
   }
-  const walls = includeDraft
+  const walls = (includeDraft
     ? annotation.walls
-    : annotation.walls.filter((w) => !w.draft);
+    : annotation.walls.filter((w) => !w.draft)
+  ).filter((w) => !w.alignGuide);
   const floors = includeDraft
     ? annotation.floors
     : annotation.floors.filter((f) => !f.draft);

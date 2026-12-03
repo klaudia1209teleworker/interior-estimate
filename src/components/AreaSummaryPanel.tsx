@@ -138,7 +138,7 @@ export function AreaSummaryPanel({
       {summary && (
         <div>
           <Row
-            label="內牆"
+            label="一般牆"
             m2={summary.interiorWallM2}
             ping={summary.interiorWallPing}
             overridden={summary.usedOverrides.interiorWall}
@@ -147,7 +147,7 @@ export function AreaSummaryPanel({
             }
           />
           <Row
-            label="外牆"
+            label="主牆"
             m2={summary.exteriorWallM2}
             ping={summary.exteriorWallPing}
             overridden={summary.usedOverrides.exteriorWall}

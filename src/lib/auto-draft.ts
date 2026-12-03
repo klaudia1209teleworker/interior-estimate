@@ -1,13 +1,15 @@
 /**
- * 圖面辨識（本機演算）：對底圖像素做簡易邊緣／水平垂直線偵測。
- * UI 按鈕名稱為「圖面辨識」；結果為可編輯草稿，供人工微調。
+ * 圖面辨識（本機演算）：將 CAD 匯出之點陣／PDF 平面圖還原為可編輯的
+ * CAD 式線條與標示（牆線、長度、區域綠框），供人工微調——不是亂切碎小區塊。
  *
- * 目標（對齊產品）：
- * 1. 識別圖面區域 → 綠框地板多邊形（可多間）
- * 2. 識別牆面線條 → 牆段草稿（長度由圖面比例推算，可再人工覆寫）
- * 3. 未識別者由人工「外牆／內牆／地板」補線與補長度
+ * UI 按鈕：「圖面辨識」。不上傳、無需 API key。
  *
- * 可調參數集中於 HEURISTIC；勿大翻架構。不上傳、無需 API key。
+ * 目標：
+ * 1. 區域綠框＝辨識到的房間／區域範圍（宜大、貼牆）
+ * 2. 牆線草稿（紅＝主牆 exterior、藍＝一般牆 interior；長度可覆寫）
+ * 3. 未識別者由人工「主牆／一般牆／地板」補線與補長度
+ *
+ * 可調參數集中於 HEURISTIC；勿大翻架構。
  */
 import type { FloorPolygon, Point, WallSegment } from "./types";
 import { newId } from "./units";
@@ -18,39 +20,47 @@ export interface AutoDraftResult {
   note: string;
 }
 
-/** 啟發式可調門檻（依 sample 平面圖微調；可再依實圖微調） */
+/**
+ * 啟發式可調門檻（依 sample 平面圖微調）。
+ * 綠框目標：較大、貼近實際房間／區域（勿碎小方塊）。
+ * 牆：exterior＝主牆（紅）、interior＝一般牆（藍）。
+ */
 export const HEURISTIC = {
   /** 降採樣最大邊（加速） */
   maxSide: 1000,
   /** 邊緣強度百分位（越低抓越多線） */
-  edgePercentile: 0.82,
+  edgePercentile: 0.84,
   /** 邊緣強度下限 */
-  minEdgeMag: 28,
-  /** 最短線長：相對短邊比例 */
-  minLineLenRatio: 0.04,
-  /** 最短線長：絕對像素下限（降採樣座標） */
-  minLineLenPx: 14,
+  minEdgeMag: 30,
+  /** 最短牆線：相對短邊比例 */
+  minLineLenRatio: 0.055,
+  /** 最短牆線：絕對像素下限（降採樣座標） */
+  minLineLenPx: 22,
   /** 掃描步距 */
   scanStep: 2,
   /** 合併共線容差（軸向偏移） */
-  mergeAxisTol: 5,
+  mergeAxisTol: 6,
   /** 合併共線容差（端點／重疊） */
-  mergeEndTol: 18,
+  mergeEndTol: 22,
   /** 共線延伸銜接間隙 */
-  linkGap: 14,
+  linkGap: 18,
   /** 輸出牆段上限 */
-  maxWalls: 64,
-  /** 輸出區域（綠框）上限 */
-  maxFloors: 12,
-  /** 房間相對圖幅面積下限／上限（避免噪點與整頁大框） */
-  minFloorAreaRatio: 0.01,
-  maxFloorAreaRatio: 0.72,
-  /** 外牆判定：距圖邊比例 */
-  borderMargin: 0.07,
-  /** 找房間時邊線覆蓋率門檻 */
-  roomEdgeCover: 0.55,
-  /** X／Y 軸線叢集容差 */
-  clusterTol: 7,
+  maxWalls: 48,
+  /** 輸出區域（綠框）上限：寧少勿碎 */
+  maxFloors: 6,
+  /** 房間相對圖幅面積下限／上限（拒絕碎小格） */
+  minFloorAreaRatio: 0.06,
+  maxFloorAreaRatio: 0.78,
+  /** 房間最短邊：相對圖幅短邊 */
+  minFloorSideRatio: 0.14,
+  /** 主牆判定：距圖邊比例 */
+  borderMargin: 0.08,
+  /** 找房間時邊線覆蓋率門檻（略降以利大框） */
+  roomEdgeCover: 0.42,
+  /** 至少幾條邊達覆蓋門檻 */
+  roomMinStrongEdges: 2,
+  /** X／Y 軸線叢集容差（略大＝較少碎格） */
+  clusterTol: 14,
 } as const;
 
 function luminance(r: number, g: number, b: number): number {
@@ -383,7 +393,7 @@ function edgeCoverage(
   return Math.min(1, covered / span);
 }
 
-/** 由正交牆線推多個軸對齊房間綠框（貼牆矩形） */
+/** 由正交牆線推較大軸對齊區域綠框（貼牆；拒絕碎小格） */
 function findRoomFloors(
   lines: LineCandidate[],
   width: number,
@@ -405,20 +415,28 @@ function findRoomFloors(
   if (ys.length < 2 || xs.length < 2) return [];
 
   const pageArea = width * height;
-  type Cand = { minX: number; minY: number; maxX: number; maxY: number; score: number };
+  const minSide = Math.min(width, height) * HEURISTIC.minFloorSideRatio;
+  type Cand = {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+    area: number;
+    score: number;
+  };
   const cands: Cand[] = [];
-  const coverTol = HEURISTIC.clusterTol + 2;
+  const coverTol = HEURISTIC.clusterTol + 3;
 
   for (let i = 0; i < ys.length; i++) {
     for (let j = i + 1; j < ys.length; j++) {
       const minY = ys[i];
       const maxY = ys[j];
-      if (maxY - minY < HEURISTIC.minLineLenPx) continue;
+      if (maxY - minY < minSide) continue;
       for (let a = 0; a < xs.length; a++) {
         for (let b = a + 1; b < xs.length; b++) {
           const minX = xs[a];
           const maxX = xs[b];
-          if (maxX - minX < HEURISTIC.minLineLenPx) continue;
+          if (maxX - minX < minSide) continue;
           const area = (maxX - minX) * (maxY - minY);
           const ratio = area / pageArea;
           if (
@@ -432,22 +450,25 @@ function findRoomFloors(
           const left = edgeCoverage("v", minX, minY, maxY, vLines, coverTol);
           const right = edgeCoverage("v", maxX, minY, maxY, vLines, coverTol);
           const edges = [top, bottom, left, right];
-          if (edges.filter((c) => c >= HEURISTIC.roomEdgeCover).length < 3) {
-            continue;
-          }
-          const score = edges.reduce((s, c) => s + c, 0);
-          cands.push({ minX, minY, maxX, maxY, score });
+          const strong = edges.filter(
+            (c) => c >= HEURISTIC.roomEdgeCover,
+          ).length;
+          if (strong < HEURISTIC.roomMinStrongEdges) continue;
+          // 面積權重大，偏好大區域而非碎格
+          const coverSum = edges.reduce((s, c) => s + c, 0);
+          const score = area * (0.55 + 0.45 * (coverSum / 4));
+          cands.push({ minX, minY, maxX, maxY, area, score });
         }
       }
     }
   }
 
-  cands.sort((a, b) => b.score - a.score);
+  // 大區域優先
+  cands.sort((a, b) => b.score - a.score || b.area - a.area);
 
-  // 去掉高度重疊的較差候選（保留較貼牆／較小房間優先）
   const picked: Cand[] = [];
   for (const c of cands) {
-    const overlaps = picked.some((p) => {
+    const suppressed = picked.some((p) => {
       const ix = Math.max(
         0,
         Math.min(c.maxX, p.maxX) - Math.max(c.minX, p.minX),
@@ -457,23 +478,17 @@ function findRoomFloors(
         Math.min(c.maxY, p.maxY) - Math.max(c.minY, p.minY),
       );
       const inter = ix * iy;
-      const smaller =
-        Math.min(
-          (c.maxX - c.minX) * (c.maxY - c.minY),
-          (p.maxX - p.minX) * (p.maxY - p.minY),
-        ) || 1;
-      return inter / smaller > 0.65;
+      if (inter <= 0) return false;
+      // 與已選大框高度重疊，或幾乎被大框包住 → 丟棄碎／內嵌小框
+      const overlapSmall = inter / c.area;
+      const overlapLarge = inter / p.area;
+      return overlapSmall > 0.45 || overlapLarge > 0.55;
     });
-    if (!overlaps) picked.push(c);
+    if (!suppressed) picked.push(c);
     if (picked.length >= HEURISTIC.maxFloors) break;
   }
 
-  // 較小房間優先標註（較貼實際空間）；同分維持分數序
-  picked.sort(
-    (a, b) =>
-      (a.maxX - a.minX) * (a.maxY - a.minY) -
-      (b.maxX - b.minX) * (b.maxY - b.minY),
-  );
+  picked.sort((a, b) => b.area - a.area);
 
   return picked.map((c, i) => ({
     id: newId(),
@@ -514,7 +529,8 @@ function fallbackBoundingFloor(
   maxY = Math.max(minY + 8, Math.min(height - 1, maxY - inset));
   if (maxX - minX < 20 || maxY - minY < 20) return null;
   const ratio = ((maxX - minX) * (maxY - minY)) / (width * height);
-  if (ratio > 0.9) return null;
+  // 整體包圍盒可略大；仍避免幾乎整頁空白邊框
+  if (ratio > 0.88 || ratio < HEURISTIC.minFloorAreaRatio * 0.8) return null;
 
   return {
     id: newId(),
@@ -585,6 +601,6 @@ export async function runLocalAutoDraft(
   return {
     walls,
     floors,
-    note: `圖面辨識產生 ${walls.length} 段牆草稿、${floors.length} 個區域綠框；長度依圖面比例推算，可用「選取」微調綠框／牆長，或以「外牆／內牆／地板」補未識別線段。請確認後再計入面積。`,
+    note: `圖面辨識產生 ${walls.length} 段牆草稿、${floors.length} 個區域綠框（紅＝主牆、藍＝一般牆）；長度依圖面比例推算，可用「選取」拖改綠框／牆線，或以「主牆／一般牆／地板」補未識別線段。請確認後再計入面積。`,
   };
 }
