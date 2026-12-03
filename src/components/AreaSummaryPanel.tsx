@@ -3,6 +3,52 @@
 import type { AnnotationRecord, AreaSummary } from "@/lib/types";
 import { formatM2, formatPing } from "@/lib/units";
 
+function RegionList({
+  summary,
+  lengthDecimals,
+}: {
+  summary: AreaSummary;
+  lengthDecimals: 2 | 3;
+}) {
+  if (summary.regions.length === 0) {
+    return (
+      <p className="text-[11px] text-slate-600">
+        尚無鎖定識別區。請微調紫框後按「鎖定」；地板面積只認區內牆線閉合。
+      </p>
+    );
+  }
+  return (
+    <ul className="space-y-1.5 rounded border border-violet-200 bg-violet-50/60 px-2 py-2">
+      {summary.regions.map((r, i) => (
+        <li
+          key={r.floorId}
+          className="flex items-start justify-between gap-2 text-[11px]"
+        >
+          <div className="min-w-0 text-slate-800">
+            <span className="font-medium">{r.label ?? `區域 ${i + 1}`}</span>
+            <span className="ml-1 text-slate-500">
+              · {r.wallCount} 段牆
+              {r.closed ? "" : " · 未閉合"}
+            </span>
+          </div>
+          <div className="shrink-0 text-right tabular-nums text-slate-900">
+            {r.closed ? (
+              <>
+                {formatM2(r.areaM2, lengthDecimals)} m²
+                <div className="text-[10px] text-slate-600">
+                  {formatPing(r.areaPing, lengthDecimals)} 坪
+                </div>
+              </>
+            ) : (
+              <span className="text-amber-800">—</span>
+            )}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 interface Props {
   summary: AreaSummary | null;
   /** none | drawingMeta | manual */
@@ -164,7 +210,7 @@ export function AreaSummaryPanel({
             }
           />
           <Row
-            label="地板"
+            label="地板（鎖定區牆線閉合）"
             m2={summary.floorM2}
             ping={summary.floorPing}
             overridden={summary.usedOverrides.floor}
@@ -175,9 +221,17 @@ export function AreaSummaryPanel({
           />
         </div>
       )}
+      {summary && !summary.usedOverrides.floor && (
+        <div className="space-y-1">
+          <h3 className="text-xs font-semibold text-slate-800">
+            鎖定區域地板
+          </h3>
+          <RegionList summary={summary} lengthDecimals={lengthDecimals} />
+        </div>
+      )}
       <p className="text-[10px] text-slate-500">
-        牆面積 = 各牆段確認長度（比例推算或手動覆寫）× 牆高後加總；坪 = m² ÷
-        3.305785。僅計入已確認標註。請於「牆段長度」列表逐段核對。
+        牆面積＝確認長度×牆高加總。地板＝**鎖定**紫框內牆線閉合成多邊形之面積（框本身不計）；未閉合顯示
+        —。坪＝m²÷3.305785。
       </p>
     </section>
   );

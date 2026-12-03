@@ -1,11 +1,11 @@
 /**
  * 圖面辨識（本機演算）：將 CAD 匯出之點陣／PDF 平面圖還原為可編輯的
- * CAD 式線條與標示（牆線、長度、區域綠框），供人工微調——不是亂切碎小區塊。
+ * CAD 式線條與標示（牆線、長度、紫色識別區），供人工微調——不是亂切碎小區塊。
  *
  * UI 按鈕：「圖面辨識」。不上傳、無需 API key。
  *
  * 目標：
- * 1. 區域綠框＝辨識到的房間／區域範圍（宜大、貼牆）
+ * 1. 紫色識別區＝房間／區域範圍（宜大、貼牆；框僅分組）
  * 2. 牆線草稿（紅＝主牆 exterior、藍＝一般牆 interior；長度可覆寫）
  * 3. 未識別者由人工「主牆／一般牆／地板」補線與補長度
  *
@@ -23,7 +23,7 @@ export interface AutoDraftResult {
 
 /**
  * 啟發式可調門檻（依 sample 平面圖微調）。
- * 綠框目標：較大、貼近實際房間／區域（勿碎小方塊）。
+ * 識別區目標：較大、貼近實際房間／區域（勿碎小方塊；鎖定後才計地板）。
  * 牆：exterior＝主牆（紅）、interior＝一般牆（藍）。
  */
 export const HEURISTIC = {
@@ -610,7 +610,7 @@ export async function runLocalAutoDraft(
     return {
       walls,
       floors,
-      note: `已依 ${locked.length} 個鎖定綠框辨識牆線（${walls.length} 段；紅＝主牆、藍＝一般牆）。鎖定區沉底不可再選；可繼續補線或覆寫長度。`,
+      note: `已依 ${locked.length} 個鎖定識別區辨識牆線（${walls.length} 段；紅＝主牆、藍＝一般牆）。鎖定區沉底不可再選；地板面積只認區內牆線閉合。`,
     };
   }
 
@@ -623,6 +623,6 @@ export async function runLocalAutoDraft(
   return {
     walls,
     floors,
-    note: `圖面辨識產生 ${walls.length} 段牆草稿、${floors.length} 個區域綠框。請微調綠框後按框上「鎖定」，鎖定區才用於後續辨識；紅＝主牆、藍＝一般牆。`,
+    note: `圖面辨識產生 ${walls.length} 段牆草稿、${floors.length} 個紫色識別區。請微調後按框上「鎖定」；鎖定後才計區域／地板（牆線閉合）；紅＝主牆、藍＝一般牆。`,
   };
 }

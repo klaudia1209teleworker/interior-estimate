@@ -361,7 +361,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
         setAutoMsg("正在辨識圖面區域與牆線…");
       } else {
         setAutoMsg(
-          `正在依 ${lockedRegions.length} 個鎖定綠框辨識牆線…`,
+          `正在依 ${lockedRegions.length} 個鎖定識別區辨識牆線…`,
         );
       }
       const result = await runLocalAutoDraft(img, {
@@ -504,7 +504,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               type="button"
               disabled={autoBusy || !pageImageUrl || !canAnnotate}
               className={TOOLBAR_BTN_ACCENT}
-              title="本機辨識區域綠框與牆線（不上傳）"
+              title="本機辨識紫色識別區與牆線（不上傳）"
               onClick={() => void runFloorplanRecognition()}
             >
               {autoBusy ? "辨識中…" : "圖面辨識"}

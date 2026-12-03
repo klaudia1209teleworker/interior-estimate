@@ -10,10 +10,16 @@ import type {
   FloorPlanRecord,
   FloorPolygon,
   Point,
+  RegionFloorArea,
   ScaleCalibration,
   WallSegment,
 } from "./types";
 import { m2ToPing } from "./units";
+
+/** 牆線端點吸附格（影像 px）；用於閉合偵測 */
+const WALL_LOOP_SNAP_PX = 12;
+const WALL_LOOP_MAX_VERTICES = 32;
+const WALL_LOOP_SEARCH_STEPS = 8000;
 
 export function distancePx(a: Point, b: Point): number {
   const dx = b.x - a.x;
@@ -384,6 +390,7 @@ export function isPolygonEditable(points: Point[], minSidePx = 8): boolean {
   return true;
 }
 
+/** @deprecated 框本身不計地板；保留給少數呼叫端相容 */
 export function floorAreaM2(
   floor: FloorPolygon,
   mPerPx: number | null,
@@ -391,6 +398,149 @@ export function floorAreaM2(
   if (mPerPx == null) return 0;
   const px2 = polygonAreaPx2(floor.points);
   return px2 * mPerPx * mPerPx;
+}
+
+function snapKey(p: Point, snap: number): string {
+  const x = Math.round(p.x / snap) * snap;
+  const y = Math.round(p.y / snap) * snap;
+  return `${x},${y}`;
+}
+
+/**
+ * 由牆線段組最大閉合環（端點吸附）。
+ * 單段已閉合折線優先；否則在吸附圖上找面積最大簡單環。
+ */
+export function closedPolygonFromWalls(
+  walls: WallSegment[],
+  snapPx = WALL_LOOP_SNAP_PX,
+): Point[] | null {
+  if (walls.length === 0) return null;
+
+  let best: Point[] | null = null;
+  let bestArea = 0;
+
+  for (const w of walls) {
+    if (w.points.length < 3) continue;
+    const first = w.points[0];
+    const last = w.points[w.points.length - 1];
+    if (distancePx(first, last) <= snapPx) {
+      const poly =
+        distancePx(first, last) < 1e-6
+          ? w.points.slice(0, -1)
+          : w.points.slice();
+      if (poly.length >= 3) {
+        const a = polygonAreaPx2(poly);
+        if (a > bestArea) {
+          bestArea = a;
+          best = poly;
+        }
+      }
+    }
+  }
+
+  const nodes = new Map<string, Point>();
+  const nodeHits = new Map<string, number>();
+  const adj = new Map<string, string[]>();
+
+  function addNode(p: Point): string {
+    const k = snapKey(p, snapPx);
+    const n = (nodeHits.get(k) ?? 0) + 1;
+    nodeHits.set(k, n);
+    const prev = nodes.get(k);
+    if (!prev) nodes.set(k, { x: p.x, y: p.y });
+    else {
+      nodes.set(k, {
+        x: prev.x + (p.x - prev.x) / n,
+        y: prev.y + (p.y - prev.y) / n,
+      });
+    }
+    return k;
+  }
+
+  function addEdge(a: string, b: string) {
+    if (a === b) return;
+    if (!adj.has(a)) adj.set(a, []);
+    if (!adj.has(b)) adj.set(b, []);
+    adj.get(a)!.push(b);
+    adj.get(b)!.push(a);
+  }
+
+  for (const w of walls) {
+    for (let i = 1; i < w.points.length; i++) {
+      addEdge(addNode(w.points[i - 1]), addNode(w.points[i]));
+    }
+  }
+
+  const keys = [...nodes.keys()];
+  for (const start of keys) {
+    const stack: { node: string; path: string[]; parent: string | null }[] = [
+      { node: start, path: [start], parent: null },
+    ];
+    let steps = 0;
+    while (stack.length > 0 && steps < WALL_LOOP_SEARCH_STEPS) {
+      steps += 1;
+      const cur = stack.pop()!;
+      const neighbors = adj.get(cur.node) ?? [];
+      for (const next of neighbors) {
+        if (next === cur.parent) continue;
+        if (next === start && cur.path.length >= 3) {
+          const poly = cur.path.map((k) => nodes.get(k)!);
+          const a = polygonAreaPx2(poly);
+          if (a > bestArea) {
+            bestArea = a;
+            best = poly;
+          }
+          continue;
+        }
+        if (cur.path.includes(next)) continue;
+        if (cur.path.length >= WALL_LOOP_MAX_VERTICES) continue;
+        stack.push({
+          node: next,
+          path: [...cur.path, next],
+          parent: cur.node,
+        });
+      }
+    }
+  }
+
+  return bestArea > 1 ? best : null;
+}
+
+/** 落在單一鎖定區域內的內容牆（用於分組） */
+export function wallsInRegion(
+  walls: WallSegment[],
+  region: FloorPolygon,
+): WallSegment[] {
+  if (region.points.length < 3) return [];
+  return walls.filter(
+    (w) => !w.alignGuide && wallInLockedRegions(w, [region]),
+  );
+}
+
+/**
+ * 鎖定區域地板：只認區內牆線閉合面積；框僅分組容器。
+ */
+export function computeLockedRegionFloorAreas(
+  floors: FloorPolygon[],
+  walls: WallSegment[],
+  mPerPx: number | null,
+): RegionFloorArea[] {
+  const locked = floors.filter((f) => f.locked && f.points.length >= 3);
+  return locked.map((floor, index) => {
+    const group = wallsInRegion(walls, floor);
+    const poly = closedPolygonFromWalls(group);
+    const closed = poly != null && poly.length >= 3;
+    const px2 = closed ? polygonAreaPx2(poly!) : 0;
+    const areaM2 = mPerPx != null && closed ? px2 * mPerPx * mPerPx : 0;
+    return {
+      floorId: floor.id,
+      label: floor.label ?? `區域 ${index + 1}`,
+      wallCount: group.length,
+      closed,
+      areaM2,
+      areaPing: m2ToPing(areaM2),
+    };
+  });
 }
 
 export function computeAreaSummary(
@@ -432,10 +582,11 @@ export function computeAreaSummary(
     else exteriorWallM2 += a;
   }
 
-  let floorM2 = 0;
-  for (const f of floors) {
-    floorM2 += floorAreaM2(f, mPerPx);
-  }
+  // 地板：僅鎖定區域＋牆線閉合；框面積不計
+  const regions = computeLockedRegionFloorAreas(floors, walls, mPerPx);
+  let floorM2 = regions
+    .filter((r) => r.closed)
+    .reduce((sum, r) => sum + r.areaM2, 0);
 
   const o = annotation.overrides ?? {};
   const usedOverrides = {
@@ -455,6 +606,7 @@ export function computeAreaSummary(
     interiorWallPing: m2ToPing(interiorWallM2),
     exteriorWallPing: m2ToPing(exteriorWallM2),
     floorPing: m2ToPing(floorM2),
+    regions,
     usedOverrides,
   };
 }
