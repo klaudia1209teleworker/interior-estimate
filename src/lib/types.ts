@@ -40,6 +40,11 @@ export interface DrawingMeta {
   customHeightMm?: number;
   /** 繪圖比例分母：50 表示 1:50 */
   scaleDenominator: number;
+  /**
+   * 長度顯示小數位數（公尺）。預設 2；可改 3。
+   * 寫入 drawingMeta，套用牆長標籤／右側列表／面積相關顯示。
+   */
+  lengthDecimalPlaces?: 2 | 3;
   /** 使用者確認時間 */
   confirmedAt?: number;
 }
@@ -57,6 +62,12 @@ export interface WallSegment {
   lengthOverrideM?: number;
   draft?: boolean;
   label?: string;
+  /**
+   * 對齊輔助線（僅對齊微調用，非內容牆）。
+   * 疊加他頁或對齊完成後應隱藏／清除；不計入面積。
+   * 未設或 false＝內容標註（主牆／一般牆）。
+   */
+  alignGuide?: boolean;
 }
 
 export interface FloorPolygon {
@@ -64,6 +75,12 @@ export interface FloorPolygon {
   points: Point[];
   draft?: boolean;
   label?: string;
+  /**
+   * 識別區域鎖定：微調後鎖定，才作為後續辨識範圍與地板分組容器；
+   * 鎖定後沉底層且不可再選取（不擋牆線）。
+   * 地板面積只認鎖定區內**牆線閉合**多邊形，框本身不計面積。
+   */
+  locked?: boolean;
 }
 
 export interface AreaOverride {
@@ -171,13 +188,27 @@ export interface ProjectRecord {
   updatedAt: number;
 }
 
+/** 單一鎖定區域的地板面積（由區內牆線閉合算出） */
+export interface RegionFloorArea {
+  floorId: string;
+  label?: string;
+  wallCount: number;
+  /** 區內牆線是否成功閉合成多邊形 */
+  closed: boolean;
+  areaM2: number;
+  areaPing: number;
+}
+
 export interface AreaSummary {
   interiorWallM2: number;
   exteriorWallM2: number;
+  /** 鎖定區域牆線閉合面積加總（覆寫除外） */
   floorM2: number;
   interiorWallPing: number;
   exteriorWallPing: number;
   floorPing: number;
+  /** 各鎖定區域明細 */
+  regions: RegionFloorArea[];
   /** 是否使用覆寫值 */
   usedOverrides: {
     interiorWall: boolean;

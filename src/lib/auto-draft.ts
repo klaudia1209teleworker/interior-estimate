@@ -1,14 +1,17 @@
 /**
- * 圖面辨識（本機演算）：對底圖像素做簡易邊緣／水平垂直線偵測。
- * UI 按鈕名稱為「圖面辨識」；結果為可編輯草稿，供人工微調。
+ * 圖面辨識（本機演算）：將 CAD 匯出之點陣／PDF 平面圖還原為可編輯的
+ * CAD 式線條與標示（牆線、長度、紫色識別區），供人工微調——不是亂切碎小區塊。
  *
- * 目標（對齊產品）：
- * 1. 識別圖面區域 → 綠框地板多邊形（可多間）
- * 2. 識別牆面線條 → 牆段草稿（長度由圖面比例推算，可再人工覆寫）
- * 3. 未識別者由人工「外牆／內牆／地板」補線與補長度
+ * UI 按鈕：「圖面辨識」。不上傳、無需 API key。
  *
- * 可調參數集中於 HEURISTIC；勿大翻架構。不上傳、無需 API key。
+ * 目標：
+ * 1. 紫色識別區＝房間／區域範圍（宜大、貼牆；框僅分組）
+ * 2. 牆線草稿（紅＝主牆 exterior、藍＝一般牆 interior；長度可覆寫）
+ * 3. 未識別者由人工「主牆／一般牆／地板」補線與補長度
+ *
+ * 可調參數集中於 HEURISTIC；勿大翻架構。
  */
+import { wallInLockedRegions } from "./area";
 import type { FloorPolygon, Point, WallSegment } from "./types";
 import { newId } from "./units";
 
@@ -18,39 +21,49 @@ export interface AutoDraftResult {
   note: string;
 }
 
-/** 啟發式可調門檻（依 sample 平面圖微調；可再依實圖微調） */
+/**
+ * 啟發式可調門檻（依 public/sample-floorplan.pdf 微調，2026-12-03）。
+ * 牆：提高顆粒度（更細、少漏線）；識別區仍宜大、勿碎格；鎖定後才計地板。
+ * 牆語意：exterior＝主牆（紅）、interior＝一般牆（藍）。
+ */
 export const HEURISTIC = {
-  /** 降採樣最大邊（加速） */
-  maxSide: 1000,
+  /** 降採樣最大邊（提高以保留細線；sample 約 4× 牆段） */
+  maxSide: 1400,
   /** 邊緣強度百分位（越低抓越多線） */
-  edgePercentile: 0.82,
+  edgePercentile: 0.78,
   /** 邊緣強度下限 */
-  minEdgeMag: 28,
-  /** 最短線長：相對短邊比例 */
-  minLineLenRatio: 0.04,
-  /** 最短線長：絕對像素下限（降採樣座標） */
-  minLineLenPx: 14,
-  /** 掃描步距 */
-  scanStep: 2,
-  /** 合併共線容差（軸向偏移） */
+  minEdgeMag: 20,
+  /** 最短牆線：相對短邊比例 */
+  minLineLenRatio: 0.028,
+  /** 最短牆線：絕對像素下限（降採樣座標） */
+  minLineLenPx: 12,
+  /** 掃描步距（1＝逐列／逐行，少漏細線） */
+  scanStep: 1,
+  /** 掃描時允許的邊緣斷點（抗鋸齒／虛線牆） */
+  runGapTol: 2,
+  /** 合併共線容差（軸向偏移；略收以保留近距平行牆） */
   mergeAxisTol: 5,
   /** 合併共線容差（端點／重疊） */
-  mergeEndTol: 18,
+  mergeEndTol: 16,
   /** 共線延伸銜接間隙 */
   linkGap: 14,
   /** 輸出牆段上限 */
-  maxWalls: 64,
-  /** 輸出區域（綠框）上限 */
-  maxFloors: 12,
-  /** 房間相對圖幅面積下限／上限（避免噪點與整頁大框） */
-  minFloorAreaRatio: 0.01,
-  maxFloorAreaRatio: 0.72,
-  /** 外牆判定：距圖邊比例 */
-  borderMargin: 0.07,
-  /** 找房間時邊線覆蓋率門檻 */
-  roomEdgeCover: 0.55,
-  /** X／Y 軸線叢集容差 */
-  clusterTol: 7,
+  maxWalls: 100,
+  /** 輸出識別區上限：寧少勿碎 */
+  maxFloors: 6,
+  /** 房間相對圖幅面積下限／上限（拒絕碎小格） */
+  minFloorAreaRatio: 0.06,
+  maxFloorAreaRatio: 0.78,
+  /** 房間最短邊：相對圖幅短邊 */
+  minFloorSideRatio: 0.14,
+  /** 主牆判定：距圖邊比例 */
+  borderMargin: 0.08,
+  /** 找房間時邊線覆蓋率門檻（略降以利大框） */
+  roomEdgeCover: 0.42,
+  /** 至少幾條邊達覆蓋門檻 */
+  roomMinStrongEdges: 2,
+  /** X／Y 軸線叢集容差（略收配合細牆；區域仍受 maxFloors 限制） */
+  clusterTol: 12,
 } as const;
 
 function luminance(r: number, g: number, b: number): number {
@@ -145,7 +158,7 @@ function lineLen(l: LineCandidate): number {
   return Math.hypot(l.x2 - l.x1, l.y2 - l.y1);
 }
 
-/** 在邊緣圖上掃描水平／垂直長線段 */
+/** 在邊緣圖上掃描水平／垂直長線段（允許短斷點以減少漏線） */
 function extractOrthoLines(
   mag: Float32Array,
   width: number,
@@ -158,11 +171,52 @@ function extractOrthoLines(
     Math.floor(Math.min(width, height) * HEURISTIC.minLineLenRatio),
   );
   const step = HEURISTIC.scanStep;
+  const gapTol = HEURISTIC.runGapTol;
+
+  function flushH(
+    y: number,
+    runStart: number,
+    runEnd: number,
+    runScore: number,
+  ) {
+    const len = runEnd - runStart + 1;
+    if (len >= minLen) {
+      lines.push({
+        x1: runStart,
+        y1: y,
+        x2: runEnd,
+        y2: y,
+        score: runScore / len,
+        orient: "h",
+      });
+    }
+  }
+
+  function flushV(
+    x: number,
+    runStart: number,
+    runEnd: number,
+    runScore: number,
+  ) {
+    const len = runEnd - runStart + 1;
+    if (len >= minLen) {
+      lines.push({
+        x1: x,
+        y1: runStart,
+        x2: x,
+        y2: runEnd,
+        score: runScore / len,
+        orient: "v",
+      });
+    }
+  }
 
   // 水平
   for (let y = 2; y < height - 2; y += step) {
     let runStart = -1;
+    let runEnd = -1;
     let runScore = 0;
+    let gap = 0;
     for (let x = 0; x < width; x++) {
       const v = mag[y * width + x];
       if (v >= threshold) {
@@ -172,41 +226,27 @@ function extractOrthoLines(
         } else {
           runScore += v;
         }
+        runEnd = x;
+        gap = 0;
       } else if (runStart >= 0) {
-        const len = x - runStart;
-        if (len >= minLen) {
-          lines.push({
-            x1: runStart,
-            y1: y,
-            x2: x - 1,
-            y2: y,
-            score: runScore / len,
-            orient: "h",
-          });
+        gap += 1;
+        if (gap > gapTol) {
+          flushH(y, runStart, runEnd, runScore);
+          runStart = -1;
+          runScore = 0;
+          gap = 0;
         }
-        runStart = -1;
-        runScore = 0;
       }
     }
-    if (runStart >= 0) {
-      const len = width - runStart;
-      if (len >= minLen) {
-        lines.push({
-          x1: runStart,
-          y1: y,
-          x2: width - 1,
-          y2: y,
-          score: runScore / len,
-          orient: "h",
-        });
-      }
-    }
+    if (runStart >= 0) flushH(y, runStart, runEnd, runScore);
   }
 
   // 垂直
   for (let x = 2; x < width - 2; x += step) {
     let runStart = -1;
+    let runEnd = -1;
     let runScore = 0;
+    let gap = 0;
     for (let y = 0; y < height; y++) {
       const v = mag[y * width + x];
       if (v >= threshold) {
@@ -216,35 +256,19 @@ function extractOrthoLines(
         } else {
           runScore += v;
         }
+        runEnd = y;
+        gap = 0;
       } else if (runStart >= 0) {
-        const len = y - runStart;
-        if (len >= minLen) {
-          lines.push({
-            x1: x,
-            y1: runStart,
-            x2: x,
-            y2: y - 1,
-            score: runScore / len,
-            orient: "v",
-          });
+        gap += 1;
+        if (gap > gapTol) {
+          flushV(x, runStart, runEnd, runScore);
+          runStart = -1;
+          runScore = 0;
+          gap = 0;
         }
-        runStart = -1;
-        runScore = 0;
       }
     }
-    if (runStart >= 0) {
-      const len = height - runStart;
-      if (len >= minLen) {
-        lines.push({
-          x1: x,
-          y1: runStart,
-          x2: x,
-          y2: height - 1,
-          score: runScore / len,
-          orient: "v",
-        });
-      }
-    }
+    if (runStart >= 0) flushV(x, runStart, runEnd, runScore);
   }
 
   lines.sort((a, b) => b.score * lineLen(b) - a.score * lineLen(a));
@@ -383,7 +407,7 @@ function edgeCoverage(
   return Math.min(1, covered / span);
 }
 
-/** 由正交牆線推多個軸對齊房間綠框（貼牆矩形） */
+/** 由正交牆線推較大軸對齊區域綠框（貼牆；拒絕碎小格） */
 function findRoomFloors(
   lines: LineCandidate[],
   width: number,
@@ -405,20 +429,28 @@ function findRoomFloors(
   if (ys.length < 2 || xs.length < 2) return [];
 
   const pageArea = width * height;
-  type Cand = { minX: number; minY: number; maxX: number; maxY: number; score: number };
+  const minSide = Math.min(width, height) * HEURISTIC.minFloorSideRatio;
+  type Cand = {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+    area: number;
+    score: number;
+  };
   const cands: Cand[] = [];
-  const coverTol = HEURISTIC.clusterTol + 2;
+  const coverTol = HEURISTIC.clusterTol + 3;
 
   for (let i = 0; i < ys.length; i++) {
     for (let j = i + 1; j < ys.length; j++) {
       const minY = ys[i];
       const maxY = ys[j];
-      if (maxY - minY < HEURISTIC.minLineLenPx) continue;
+      if (maxY - minY < minSide) continue;
       for (let a = 0; a < xs.length; a++) {
         for (let b = a + 1; b < xs.length; b++) {
           const minX = xs[a];
           const maxX = xs[b];
-          if (maxX - minX < HEURISTIC.minLineLenPx) continue;
+          if (maxX - minX < minSide) continue;
           const area = (maxX - minX) * (maxY - minY);
           const ratio = area / pageArea;
           if (
@@ -432,22 +464,25 @@ function findRoomFloors(
           const left = edgeCoverage("v", minX, minY, maxY, vLines, coverTol);
           const right = edgeCoverage("v", maxX, minY, maxY, vLines, coverTol);
           const edges = [top, bottom, left, right];
-          if (edges.filter((c) => c >= HEURISTIC.roomEdgeCover).length < 3) {
-            continue;
-          }
-          const score = edges.reduce((s, c) => s + c, 0);
-          cands.push({ minX, minY, maxX, maxY, score });
+          const strong = edges.filter(
+            (c) => c >= HEURISTIC.roomEdgeCover,
+          ).length;
+          if (strong < HEURISTIC.roomMinStrongEdges) continue;
+          // 面積權重大，偏好大區域而非碎格
+          const coverSum = edges.reduce((s, c) => s + c, 0);
+          const score = area * (0.55 + 0.45 * (coverSum / 4));
+          cands.push({ minX, minY, maxX, maxY, area, score });
         }
       }
     }
   }
 
-  cands.sort((a, b) => b.score - a.score);
+  // 大區域優先
+  cands.sort((a, b) => b.score - a.score || b.area - a.area);
 
-  // 去掉高度重疊的較差候選（保留較貼牆／較小房間優先）
   const picked: Cand[] = [];
   for (const c of cands) {
-    const overlaps = picked.some((p) => {
+    const suppressed = picked.some((p) => {
       const ix = Math.max(
         0,
         Math.min(c.maxX, p.maxX) - Math.max(c.minX, p.minX),
@@ -457,23 +492,17 @@ function findRoomFloors(
         Math.min(c.maxY, p.maxY) - Math.max(c.minY, p.minY),
       );
       const inter = ix * iy;
-      const smaller =
-        Math.min(
-          (c.maxX - c.minX) * (c.maxY - c.minY),
-          (p.maxX - p.minX) * (p.maxY - p.minY),
-        ) || 1;
-      return inter / smaller > 0.65;
+      if (inter <= 0) return false;
+      // 與已選大框高度重疊，或幾乎被大框包住 → 丟棄碎／內嵌小框
+      const overlapSmall = inter / c.area;
+      const overlapLarge = inter / p.area;
+      return overlapSmall > 0.45 || overlapLarge > 0.55;
     });
-    if (!overlaps) picked.push(c);
+    if (!suppressed) picked.push(c);
     if (picked.length >= HEURISTIC.maxFloors) break;
   }
 
-  // 較小房間優先標註（較貼實際空間）；同分維持分數序
-  picked.sort(
-    (a, b) =>
-      (a.maxX - a.minX) * (a.maxY - a.minY) -
-      (b.maxX - b.minX) * (b.maxY - b.minY),
-  );
+  picked.sort((a, b) => b.area - a.area);
 
   return picked.map((c, i) => ({
     id: newId(),
@@ -514,7 +543,8 @@ function fallbackBoundingFloor(
   maxY = Math.max(minY + 8, Math.min(height - 1, maxY - inset));
   if (maxX - minX < 20 || maxY - minY < 20) return null;
   const ratio = ((maxX - minX) * (maxY - minY)) / (width * height);
-  if (ratio > 0.9) return null;
+  // 整體包圍盒可略大；仍避免幾乎整頁空白邊框
+  if (ratio > 0.88 || ratio < HEURISTIC.minFloorAreaRatio * 0.8) return null;
 
   return {
     id: newId(),
@@ -535,6 +565,11 @@ export async function runLocalAutoDraft(
     wallHeightM: number;
     sourceWidth: number;
     sourceHeight: number;
+    /**
+     * 已鎖定綠框（影像座標）。有值時：只在這些區域內還原牆線，
+     * 並以鎖定框作為區域結果（不再另切碎小綠框）。
+     */
+    lockedRegions?: FloorPolygon[];
   },
 ): Promise<AutoDraftResult> {
   const canvas = document.createElement("canvas");
@@ -557,7 +592,11 @@ export async function runLocalAutoDraft(
   const raw = extractOrthoLines(mag, small.width, small.height, thr);
   const merged = mergeAndLink(raw);
 
-  const walls: WallSegment[] = merged.map((l, i) => {
+  const locked = (opts.lockedRegions ?? []).filter(
+    (f) => f.locked && f.points.length >= 3,
+  );
+
+  let walls: WallSegment[] = merged.map((l, i) => {
     const nearBorder =
       Math.min(l.x1, l.x2) < small.width * HEURISTIC.borderMargin ||
       Math.max(l.x1, l.x2) > small.width * (1 - HEURISTIC.borderMargin) ||
@@ -576,7 +615,19 @@ export async function runLocalAutoDraft(
     };
   });
 
-  let floors = findRoomFloors(merged, small.width, small.height, inv);
+  let floors: FloorPolygon[];
+  if (locked.length > 0) {
+    // 僅保留落在鎖定區域內的牆線；區域＝使用者鎖定的綠框
+    walls = walls.filter((w) => wallInLockedRegions(w, locked));
+    floors = locked.map((f) => ({ ...f, locked: true }));
+    return {
+      walls,
+      floors,
+      note: `已依 ${locked.length} 個鎖定識別區辨識牆線（${walls.length} 段；紅＝主牆、藍＝一般牆）。鎖定區沉底不可再選；地板面積只認區內牆線閉合。`,
+    };
+  }
+
+  floors = findRoomFloors(merged, small.width, small.height, inv);
   if (floors.length === 0) {
     const one = fallbackBoundingFloor(merged, small.width, small.height, inv);
     floors = one ? [one] : [];
@@ -585,6 +636,6 @@ export async function runLocalAutoDraft(
   return {
     walls,
     floors,
-    note: `圖面辨識產生 ${walls.length} 段牆草稿、${floors.length} 個區域綠框；長度依圖面比例推算，可用「選取」微調綠框／牆長，或以「外牆／內牆／地板」補未識別線段。請確認後再計入面積。`,
+    note: `圖面辨識產生 ${walls.length} 段牆草稿、${floors.length} 個紫色識別區。請微調後按框上「鎖定」；鎖定後才計區域／地板（牆線閉合）；紅＝主牆、藍＝一般牆。`,
   };
 }

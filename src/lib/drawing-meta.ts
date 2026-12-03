@@ -103,7 +103,15 @@ export function defaultDrawingMeta(): DrawingMeta {
     paperSize: "A3",
     orientation: "landscape",
     scaleDenominator: 50,
+    lengthDecimalPlaces: 2,
   };
+}
+
+/** 長度顯示小數位數：未設或非法時回退 2 */
+export function resolveLengthDecimalPlaces(
+  meta?: DrawingMeta | null,
+): 2 | 3 {
+  return meta?.lengthDecimalPlaces === 3 ? 3 : 2;
 }
 
 export function formatScaleLabel(denominator: number): string {

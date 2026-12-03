@@ -11,9 +11,13 @@ import type { FloorPlanRecord, PageAlignment } from "@/lib/types";
 interface Props {
   floorPlan: FloorPlanRecord;
   alignMode: boolean;
+  alignGuideDraw: boolean;
   alignDraft: PageAlignment | null;
   onAlignModeChange: (on: boolean) => void;
+  onAlignGuideDrawChange: (on: boolean) => void;
   onAlignDraftChange: (next: PageAlignment) => void;
+  /** 鎖定對齊或開始疊加時清除對齊輔助線 */
+  onClearAlignGuides: () => void;
   onSave: (next: FloorPlanRecord) => void;
   onChangePage: (page: number) => void;
 }
@@ -21,9 +25,12 @@ interface Props {
 export function PageLayersPanel({
   floorPlan,
   alignMode,
+  alignGuideDraw,
   alignDraft,
   onAlignModeChange,
+  onAlignGuideDrawChange,
   onAlignDraftChange,
+  onClearAlignGuides,
   onSave,
   onChangePage,
 }: Props) {
@@ -46,15 +53,19 @@ export function PageLayersPanel({
     });
   }
 
-  function toggleOverlay(page: number) {
-    const next = new Set(overlays);
-    if (next.has(page)) next.delete(page);
-    else next.add(page);
+  /** 下拉選一頁疊加；選「不疊加」清除。MVP 單頁疊加（資料仍為 overlayPages[]）。 */
+  function setOverlayPage(page: number | null) {
     onSave({
       ...floorPlan,
-      overlayPages: [...next].filter((p) => p !== floorPlan.page).sort((a, b) => a - b),
+      overlayPages:
+        page == null || page === floorPlan.page
+          ? []
+          : [page],
     });
   }
+
+  const overlaySelected =
+    [...overlays].find((p) => p !== current) ?? "";
 
   function lockAlignment() {
     const list = [...(floorPlan.pageAlignments ?? [])];
@@ -67,7 +78,9 @@ export function PageLayersPanel({
     };
     if (idx >= 0) list[idx] = entry;
     else list.push(entry);
+    onClearAlignGuides();
     onSave({ ...floorPlan, pageAlignments: list });
+    onAlignGuideDrawChange(false);
     onAlignModeChange(false);
   }
 
@@ -84,7 +97,7 @@ export function PageLayersPanel({
     <section className="space-y-2">
       <h2 className="text-sm font-semibold text-slate-800">多頁疊合</h2>
       <p className="text-[11px] leading-relaxed text-slate-600">
-        標註綁基準頁座標系；換頁只換底圖，線段留在畫板上。預設同尺寸原點對齊；可微調後鎖定。
+        標註綁基準頁座標系；換頁只換底圖，內容牆線留在畫板上。預設同尺寸原點對齊；可微調後鎖定。疊加他頁請用下拉選頁；疊加時保留內容牆，對齊輔助線會清除／隱藏。
       </p>
 
       <label className="flex items-center justify-between gap-2 text-xs text-slate-700">
@@ -121,29 +134,30 @@ export function PageLayersPanel({
         </select>
       </label>
 
-      <div className="rounded border border-slate-200 bg-slate-50 px-2 py-2">
-        <div className="text-[11px] font-medium text-slate-800">疊加顯示其他頁</div>
-        <div className="mt-1.5 flex flex-wrap gap-2">
-          {Array.from({ length: floorPlan.pageCount }, (_, i) => i + 1)
-            .filter((p) => p !== current)
-            .map((p) => (
-              <label
-                key={p}
-                className="flex items-center gap-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] text-slate-800"
-              >
-                <input
-                  type="checkbox"
-                  checked={overlays.has(p)}
-                  onChange={() => toggleOverlay(p)}
-                />
-                第 {p} 頁
-              </label>
-            ))}
-          {floorPlan.pageCount <= 1 && (
-            <span className="text-[11px] text-slate-500">無其他頁</span>
-          )}
-        </div>
-      </div>
+      <label className="flex items-center justify-between gap-2 text-xs text-slate-700">
+        <span>疊加顯示其他頁</span>
+        {floorPlan.pageCount <= 1 ? (
+          <span className="text-[11px] text-slate-500">無其他頁</span>
+        ) : (
+          <select
+            className="rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
+            value={overlaySelected === "" ? "" : String(overlaySelected)}
+            onChange={(e) => {
+              const v = e.target.value;
+              setOverlayPage(v === "" ? null : Number(v));
+            }}
+          >
+            <option value="">不疊加</option>
+            {Array.from({ length: floorPlan.pageCount }, (_, i) => i + 1)
+              .filter((p) => p !== current)
+              .map((p) => (
+                <option key={p} value={p}>
+                  第 {p} 頁{p === basePage ? " · 基準" : ""}
+                </option>
+              ))}
+          </select>
+        )}
+      </label>
 
       <div className="space-y-1.5 rounded border border-slate-200 bg-white px-2 py-2">
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-700">
@@ -165,11 +179,27 @@ export function PageLayersPanel({
             onClick={() => {
               if (!alignMode) {
                 onAlignDraftChange(getPageAlignment(floorPlan, current));
+                onAlignModeChange(true);
+              } else {
+                onAlignGuideDrawChange(false);
+                onAlignModeChange(false);
               }
-              onAlignModeChange(!alignMode);
             }}
           >
             {alignMode ? "取消微調" : "微調對齊"}
+          </button>
+          <button
+            type="button"
+            className={`rounded border px-2 py-1 text-[11px] font-medium disabled:opacity-40 ${
+              alignGuideDraw
+                ? "border-fuchsia-700 bg-fuchsia-700 text-white"
+                : "border-slate-300 bg-white text-slate-900 hover:bg-slate-100"
+            }`}
+            disabled={!alignMode}
+            title="僅對齊用，非內容牆；鎖定或疊加後清除"
+            onClick={() => onAlignGuideDrawChange(!alignGuideDraw)}
+          >
+            {alignGuideDraw ? "輔助線繪製中" : "畫對齊輔助線"}
           </button>
           <button
             type="button"
@@ -189,8 +219,10 @@ export function PageLayersPanel({
         </div>
         {alignMode && (
           <p className="text-[10px] text-slate-600">
-            拖曳平移底圖、滾輪縮放；標註固定在基準座標系。偏移{" "}
-            {draft.offsetX.toFixed(0)},{draft.offsetY.toFixed(0)} · 縮放{" "}
+            {alignGuideDraw
+              ? "點選畫對齊輔助線（紫虛線）；雙擊／Enter 完成。內容牆（紅／藍）不會被清掉。"
+              : "拖曳平移底圖、滾輪縮放；內容標註固定在基準座標系。"}{" "}
+            偏移 {draft.offsetX.toFixed(0)},{draft.offsetY.toFixed(0)} · 縮放{" "}
             {draft.scale.toFixed(2)}
           </p>
         )}
