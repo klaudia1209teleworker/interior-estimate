@@ -28,12 +28,12 @@ const ENDPOINT_JOIN_PX = 64;
 const WALL_LOOP_MAX_VERTICES = 48;
 const WALL_LOOP_SEARCH_STEPS = 24000;
 /** 綠框上限：寧少勿碎 */
-const WALL_LOOP_MAX_GROUPS = 8;
+const WALL_LOOP_MAX_GROUPS = 5;
 /** 絕對最小面積（px²） */
-const WALL_LOOP_MIN_AREA_PX2 = 2500;
+const WALL_LOOP_MIN_AREA_PX2 = 8000;
 /** 相對牆線包圍盒面積下限（拒碎小環） */
-const WALL_LOOP_MIN_AREA_RATIO = 0.035;
-const POLY_IOU_MATCH = 0.42;
+const WALL_LOOP_MIN_AREA_RATIO = 0.06;
+const POLY_IOU_MATCH = 0.5;
 
 export function distancePx(a: Point, b: Point): number {
   const dx = b.x - a.x;

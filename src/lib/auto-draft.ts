@@ -4,15 +4,19 @@
  *
  * UI 按鈕：「圖面辨識」。不上傳、無需 API key。
  *
- * 目標：
- * 1. 紫色識別區＝圖片辨識區域（宜大、貼牆；鎖定後才作後續辨識範圍）
- * 2. 牆線草稿（紅＝主牆 exterior、藍＝一般牆 interior；長度可覆寫）
- * 3. 綠框群組由閉合牆線另算（可命名）；地板＝鎖定綠框＋牆線閉合
- * 4. 未識別者由人工「主牆／一般牆／區域群組」補線
+ * 目標（兩圖層）：
+ * 1. 圖層 A — 紫／閉合區域：先拉大閉合區（拒碎）
+ * 2. 圖層 B — 牆面：用區域邊建立牆，再補區內細牆
+ * 3. 綠框群組由閉合牆線另算（可命名；拒碎）；地板＝鎖定綠框＋牆線閉合
  *
  * 可調參數集中於 HEURISTIC；勿大翻架構。
  */
-import { isRecognitionFloor, wallInLockedRegions } from "./area";
+import {
+  closedPolygonsFromWalls,
+  isRecognitionFloor,
+  polygonAreaPx2,
+  wallInLockedRegions,
+} from "./area";
 import type { FloorPolygon, Point, WallSegment } from "./types";
 import { newId } from "./units";
 
@@ -23,57 +27,52 @@ export interface AutoDraftResult {
 }
 
 /**
- * 啟發式可調門檻（依 public/sample-floorplan.pdf 微調，2026-12-03）。
- * 流程：**先切固定大區域（紫）→ 再辨細牆線**；綠框另由閉合牆線產生且拒碎小環。
+ * 啟發式可調門檻（依 sample 微調，2026-12-03）。
+ * 流程（Kay）：**先辨識閉合區域（紫）→ 再抓牆面**；紫／綠皆提高門檻、拒碎區。
  * 牆語意：exterior＝主牆（紅）、interior＝一般牆（藍）。
  */
 export const HEURISTIC = {
-  /** 降採樣最大邊（提高以保留細線） */
+  /** 降採樣最大邊 */
   maxSide: 1400,
-  /** 邊緣強度百分位（越低抓越多線） */
-  edgePercentile: 0.78,
+  /** 邊緣強度百分位 */
+  edgePercentile: 0.8,
   /** 邊緣強度下限 */
-  minEdgeMag: 20,
-  /** 最短牆線：相對短邊比例（細牆） */
-  minLineLenRatio: 0.028,
-  /** 最短牆線：絕對像素下限（降採樣座標） */
-  minLineLenPx: 12,
-  /** 掃描步距（1＝逐列／逐行，少漏細線） */
+  minEdgeMag: 24,
+  /** 細牆最短線：相對短邊 */
+  minLineLenRatio: 0.035,
+  /** 細牆最短線：絕對 px */
+  minLineLenPx: 16,
+  /** 掃描步距 */
   scanStep: 1,
-  /** 掃描時允許的邊緣斷點（抗鋸齒／虛線牆） */
+  /** 掃描斷點容許 */
   runGapTol: 2,
-  /** 合併共線容差（軸向偏移） */
-  mergeAxisTol: 5,
-  /** 合併共線容差（端點／重疊） */
-  mergeEndTol: 16,
-  /** 共線延伸銜接間隙 */
-  linkGap: 14,
+  /** 合併共線容差（軸向） */
+  mergeAxisTol: 6,
+  /** 合併共線容差（端點） */
+  mergeEndTol: 20,
+  /** 共線銜接間隙 */
+  linkGap: 16,
   /** 輸出牆段上限 */
-  maxWalls: 100,
+  maxWalls: 80,
   /** 主牆判定：距圖邊比例 */
   borderMargin: 0.08,
 
   /**
-   * —— 第一階段：固定大區域（紫辨識區）——
-   * 只用長結構線切少而大的框，禁止碎格。
+   * —— 第一階段：閉合區域（紫辨識區）——
+   * 長結構線 → 閉合環；只保留大環。
    */
-  /** 粗切用最短線：相對短邊 */
-  coarseMinLineLenRatio: 0.11,
-  /** 粗切用最短線：絕對 px */
-  coarseMinLineLenPx: 48,
-  /** 粗切軸線叢集容差（大＝合併近距平行線，少碎軸） */
-  coarseClusterTol: 36,
-  /** 大區域數量上限 */
-  coarseMaxFloors: 4,
-  /** 大區域相對圖幅面積下限／上限 */
-  coarseMinFloorAreaRatio: 0.14,
-  coarseMaxFloorAreaRatio: 0.88,
-  /** 大區域最短邊：相對圖幅短邊 */
-  coarseMinFloorSideRatio: 0.22,
-  /** 粗切邊線覆蓋率 */
-  coarseRoomEdgeCover: 0.32,
-  /** 粗切至少幾條邊達覆蓋 */
-  coarseRoomMinStrongEdges: 2,
+  /** 結構線最短：相對短邊 */
+  closedMinLineLenRatio: 0.14,
+  /** 結構線最短：絕對 px */
+  closedMinLineLenPx: 64,
+  /** 閉合區域數量上限（寧少） */
+  closedMaxRegions: 3,
+  /** 閉合區相對圖幅面積下限 */
+  closedMinAreaRatio: 0.1,
+  /** 閉合區相對圖幅面積上限（排除整頁外框噪聲可另濾） */
+  closedMaxAreaRatio: 0.75,
+  /** 結構線端點銜接（降採樣座標） */
+  closedJoinPx: 28,
 } as const;
 
 function luminance(r: number, g: number, b: number): number {
@@ -378,170 +377,93 @@ function mergeAndLink(lines: LineCandidate[]): LineCandidate[] {
   return merged.slice(0, HEURISTIC.maxWalls);
 }
 
-function clusterAxes(values: number[], tol: number): number[] {
-  if (values.length === 0) return [];
-  const sorted = [...values].sort((a, b) => a - b);
-  const groups: number[][] = [[sorted[0]]];
-  for (let i = 1; i < sorted.length; i++) {
-    const g = groups[groups.length - 1];
-    if (sorted[i] - g[g.length - 1] <= tol) g.push(sorted[i]);
-    else groups.push([sorted[i]]);
-  }
-  return groups.map((g) => g.reduce((a, b) => a + b, 0) / g.length);
-}
-
-function edgeCoverage(
-  orient: "h" | "v",
-  fixed: number,
-  from: number,
-  to: number,
-  lines: LineCandidate[],
-  tol: number,
-): number {
-  const span = Math.max(1, to - from);
-  let covered = 0;
-  for (const l of lines) {
-    if (l.orient !== orient) continue;
-    if (orient === "h") {
-      if (Math.abs(l.y1 - fixed) > tol) continue;
-      const a = Math.max(from, Math.min(l.x1, l.x2));
-      const b = Math.min(to, Math.max(l.x1, l.x2));
-      if (b > a) covered += b - a;
-    } else {
-      if (Math.abs(l.x1 - fixed) > tol) continue;
-      const a = Math.max(from, Math.min(l.y1, l.y2));
-      const b = Math.min(to, Math.max(l.y1, l.y2));
-      if (b > a) covered += b - a;
-    }
-  }
-  return Math.min(1, covered / span);
-}
-
-/** 第一階段：只用長結構線切少而大的紫辨識區（固定大區域） */
-function findCoarseRegions(
+/** 圖層 A：長結構線 → 閉合環 → 少而大的紫辨識區 */
+function findClosedRegions(
   lines: LineCandidate[],
   width: number,
   height: number,
   invScale: number,
 ): FloorPolygon[] {
   const minLen = Math.max(
-    HEURISTIC.coarseMinLineLenPx,
-    Math.floor(Math.min(width, height) * HEURISTIC.coarseMinLineLenRatio),
+    HEURISTIC.closedMinLineLenPx,
+    Math.floor(Math.min(width, height) * HEURISTIC.closedMinLineLenRatio),
   );
   const structural = lines.filter((l) => lineLen(l) >= minLen);
-  const hLines = structural.filter((l) => l.orient === "h");
-  const vLines = structural.filter((l) => l.orient === "v");
-  if (hLines.length < 2 || vLines.length < 2) return [];
+  if (structural.length < 3) return [];
 
-  const ys = clusterAxes(
-    hLines.map((l) => l.y1),
-    HEURISTIC.coarseClusterTol,
-  );
-  const xs = clusterAxes(
-    vLines.map((l) => l.x1),
-    HEURISTIC.coarseClusterTol,
-  );
-  if (ys.length < 2 || xs.length < 2) return [];
+  const asWalls: WallSegment[] = structural.map((l, i) => ({
+    id: `struct-${i}`,
+    kind: "exterior" as const,
+    points: [
+      { x: l.x1, y: l.y1 },
+      { x: l.x2, y: l.y2 },
+    ],
+    heightM: 1,
+    draft: true,
+  }));
 
   const pageArea = width * height;
-  const minSide = Math.min(width, height) * HEURISTIC.coarseMinFloorSideRatio;
-  type Cand = {
-    minX: number;
-    minY: number;
-    maxX: number;
-    maxY: number;
-    area: number;
-    score: number;
-  };
-  const cands: Cand[] = [];
-  const coverTol = HEURISTIC.coarseClusterTol + 4;
+  const minArea = pageArea * HEURISTIC.closedMinAreaRatio;
+  const maxArea = pageArea * HEURISTIC.closedMaxAreaRatio;
+  const loops = closedPolygonsFromWalls(asWalls, HEURISTIC.closedJoinPx)
+    .map((poly) => ({ poly, area: polygonAreaPx2(poly) }))
+    .filter((x) => x.area >= minArea && x.area <= maxArea)
+    .sort((a, b) => b.area - a.area);
 
-  for (let i = 0; i < ys.length; i++) {
-    for (let j = i + 1; j < ys.length; j++) {
-      const minY = ys[i];
-      const maxY = ys[j];
-      if (maxY - minY < minSide) continue;
-      for (let a = 0; a < xs.length; a++) {
-        for (let b = a + 1; b < xs.length; b++) {
-          const minX = xs[a];
-          const maxX = xs[b];
-          if (maxX - minX < minSide) continue;
-          const area = (maxX - minX) * (maxY - minY);
-          const ratio = area / pageArea;
-          if (
-            ratio < HEURISTIC.coarseMinFloorAreaRatio ||
-            ratio > HEURISTIC.coarseMaxFloorAreaRatio
-          ) {
-            continue;
-          }
-          const top = edgeCoverage("h", minY, minX, maxX, hLines, coverTol);
-          const bottom = edgeCoverage("h", maxY, minX, maxX, hLines, coverTol);
-          const left = edgeCoverage("v", minX, minY, maxY, vLines, coverTol);
-          const right = edgeCoverage("v", maxX, minY, maxY, vLines, coverTol);
-          const edges = [top, bottom, left, right];
-          const strong = edges.filter(
-            (c) => c >= HEURISTIC.coarseRoomEdgeCover,
-          ).length;
-          if (strong < HEURISTIC.coarseRoomMinStrongEdges) continue;
-          const coverSum = edges.reduce((s, c) => s + c, 0);
-          // 面積權重大：偏好固定大區
-          const score = area * (0.7 + 0.3 * (coverSum / 4));
-          cands.push({ minX, minY, maxX, maxY, area, score });
-        }
-      }
-    }
-  }
-
-  cands.sort((a, b) => b.score - a.score || b.area - a.area);
-
-  const picked: Cand[] = [];
-  for (const c of cands) {
-    const suppressed = picked.some((p) => {
-      const ix = Math.max(
-        0,
-        Math.min(c.maxX, p.maxX) - Math.max(c.minX, p.minX),
-      );
-      const iy = Math.max(
-        0,
-        Math.min(c.maxY, p.maxY) - Math.max(c.minY, p.minY),
-      );
+  const picked: Point[][] = [];
+  for (const { poly, area } of loops) {
+    if (picked.length >= HEURISTIC.closedMaxRegions) break;
+    const overlaps = picked.some((p) => {
+      const a = floorBBox(p);
+      const b = floorBBox(poly);
+      const ix = Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX));
+      const iy = Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
       const inter = ix * iy;
       if (inter <= 0) return false;
-      const overlapSmall = inter / c.area;
-      const overlapLarge = inter / p.area;
-      // 更嚴：幾乎被大框包住或高度重疊的碎／內嵌框一律丟
-      return overlapSmall > 0.35 || overlapLarge > 0.4;
+      return inter / area > 0.35 || inter / polygonAreaPx2(p) > 0.4;
     });
-    if (!suppressed) picked.push(c);
-    if (picked.length >= HEURISTIC.coarseMaxFloors) break;
+    if (overlaps) continue;
+    picked.push(poly);
   }
 
-  picked.sort((a, b) => b.area - a.area);
-
-  return picked.map((c, i) => ({
+  return picked.map((poly, i) => ({
     id: newId(),
     kind: "recognition" as const,
-    points: [
-      { x: c.minX * invScale, y: c.minY * invScale },
-      { x: c.maxX * invScale, y: c.minY * invScale },
-      { x: c.maxX * invScale, y: c.maxY * invScale },
-      { x: c.minX * invScale, y: c.maxY * invScale },
-    ] satisfies Point[],
+    points: poly.map((p) => ({ x: p.x * invScale, y: p.y * invScale })),
     draft: true,
     label: `辨識區 ${i + 1}`,
   }));
 }
 
-/** 粗切失敗時：以長結構線包圍盒當單一固定大區 */
-function fallbackCoarseRegion(
+function floorBBox(points: Point[]): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} {
+  let minX = points[0].x;
+  let minY = points[0].y;
+  let maxX = points[0].x;
+  let maxY = points[0].y;
+  for (const p of points) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+/** 閉合區失敗時：單一結構線包圍盒當一區 */
+function fallbackClosedRegion(
   lines: LineCandidate[],
   width: number,
   height: number,
   invScale: number,
 ): FloorPolygon | null {
   const minLen = Math.max(
-    HEURISTIC.coarseMinLineLenPx,
-    Math.floor(Math.min(width, height) * HEURISTIC.coarseMinLineLenRatio),
+    HEURISTIC.closedMinLineLenPx,
+    Math.floor(Math.min(width, height) * HEURISTIC.closedMinLineLenRatio),
   );
   const structural = lines.filter((l) => lineLen(l) >= minLen);
   const use = structural.length >= 3 ? structural : lines;
@@ -563,9 +485,7 @@ function fallbackCoarseRegion(
   maxY = Math.max(minY + 8, Math.min(height - 1, maxY - inset));
   if (maxX - minX < 20 || maxY - minY < 20) return null;
   const ratio = ((maxX - minX) * (maxY - minY)) / (width * height);
-  if (ratio > 0.92 || ratio < HEURISTIC.coarseMinFloorAreaRatio * 0.7) {
-    return null;
-  }
+  if (ratio > 0.9 || ratio < HEURISTIC.closedMinAreaRatio * 0.6) return null;
 
   return {
     id: newId(),
@@ -579,6 +499,85 @@ function fallbackCoarseRegion(
     draft: true,
     label: "辨識區 1",
   };
+}
+
+/**
+ * 圖層 B：用區域邊建立牆面（主牆＝近圖邊，其餘一般牆）。
+ */
+function wallsFromRegions(
+  regions: FloorPolygon[],
+  wallHeightM: number,
+  sourceWidth: number,
+  sourceHeight: number,
+): WallSegment[] {
+  const marginX = sourceWidth * HEURISTIC.borderMargin;
+  const marginY = sourceHeight * HEURISTIC.borderMargin;
+  const walls: WallSegment[] = [];
+  let n = 0;
+  for (const region of regions) {
+    if (region.points.length < 3) continue;
+    for (let i = 0; i < region.points.length; i++) {
+      const a = region.points[i];
+      const b = region.points[(i + 1) % region.points.length];
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 8) continue;
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const nearBorder =
+        mid.x < marginX ||
+        mid.x > sourceWidth - marginX ||
+        mid.y < marginY ||
+        mid.y > sourceHeight - marginY;
+      n += 1;
+      walls.push({
+        id: newId(),
+        kind: nearBorder ? "exterior" : "interior",
+        points: [
+          { x: a.x, y: a.y },
+          { x: b.x, y: b.y },
+        ],
+        heightM: wallHeightM,
+        draft: true,
+        label: `區域牆 ${n}`,
+      });
+    }
+  }
+  return walls;
+}
+
+/** 區內細牆（補隔間）；須落在區域內且夠長 */
+function interiorWallsInRegions(
+  lines: LineCandidate[],
+  regions: FloorPolygon[],
+  invScale: number,
+  wallHeightM: number,
+  smallWidth: number,
+  smallHeight: number,
+): WallSegment[] {
+  if (regions.length === 0) return [];
+  const minLen = Math.max(
+    HEURISTIC.minLineLenPx * 1.5,
+    Math.floor(Math.min(smallWidth, smallHeight) * HEURISTIC.minLineLenRatio * 1.4),
+  );
+  const out: WallSegment[] = [];
+  let i = 0;
+  for (const l of lines) {
+    if (lineLen(l) < minLen) continue;
+    const wall: WallSegment = {
+      id: newId(),
+      kind: "interior",
+      points: [
+        { x: l.x1 * invScale, y: l.y1 * invScale },
+        { x: l.x2 * invScale, y: l.y2 * invScale },
+      ],
+      heightM: wallHeightM,
+      draft: true,
+      label: `隔間牆 ${++i}`,
+    };
+    if (!wallInLockedRegions(wall, regions)) continue;
+    // 略過幾乎貼齊區域邊的線（已由區域牆覆蓋）
+    out.push(wall);
+    if (out.length >= Math.floor(HEURISTIC.maxWalls * 0.5)) break;
+  }
+  return out;
 }
 
 export async function runLocalAutoDraft(
@@ -619,7 +618,7 @@ export async function runLocalAutoDraft(
       isRecognitionFloor(f) && f.locked && f.points.length >= 3,
   );
 
-  // —— 第一階段：固定大區域（紫）——
+  // —— 圖層 A：先拉閉合區域（紫）——
   let floors: FloorPolygon[];
   if (locked.length > 0) {
     floors = locked.map((f) => ({
@@ -628,9 +627,9 @@ export async function runLocalAutoDraft(
       locked: true,
     }));
   } else {
-    floors = findCoarseRegions(merged, small.width, small.height, inv);
+    floors = findClosedRegions(merged, small.width, small.height, inv);
     if (floors.length === 0) {
-      const one = fallbackCoarseRegion(
+      const one = fallbackClosedRegion(
         merged,
         small.width,
         small.height,
@@ -640,38 +639,31 @@ export async function runLocalAutoDraft(
     }
   }
 
-  // —— 第二階段：在大區域內辨細牆線 ——
-  let walls: WallSegment[] = merged.map((l, i) => {
-    const nearBorder =
-      Math.min(l.x1, l.x2) < small.width * HEURISTIC.borderMargin ||
-      Math.max(l.x1, l.x2) > small.width * (1 - HEURISTIC.borderMargin) ||
-      Math.min(l.y1, l.y2) < small.height * HEURISTIC.borderMargin ||
-      Math.max(l.y1, l.y2) > small.height * (1 - HEURISTIC.borderMargin);
-    return {
-      id: newId(),
-      kind: nearBorder ? "exterior" : "interior",
-      points: [
-        { x: l.x1 * inv, y: l.y1 * inv },
-        { x: l.x2 * inv, y: l.y2 * inv },
-      ],
-      heightM: opts.wallHeightM,
-      draft: true,
-      label: `自動牆 ${i + 1}`,
-    };
-  });
-
-  if (floors.length > 0) {
-    walls = walls.filter((w) => wallInLockedRegions(w, floors));
-  }
+  // —— 圖層 B：用區域建立牆面，再補區內隔間牆 ——
+  const fromRegions = wallsFromRegions(
+    floors,
+    opts.wallHeightM,
+    opts.sourceWidth,
+    opts.sourceHeight,
+  );
+  const interiors = interiorWallsInRegions(
+    merged,
+    floors,
+    inv,
+    opts.wallHeightM,
+    small.width,
+    small.height,
+  );
+  const walls = [...fromRegions, ...interiors].slice(0, HEURISTIC.maxWalls);
 
   const regionNote =
     locked.length > 0
       ? `已依 ${locked.length} 個鎖定紫辨識區`
-      : `先切 ${floors.length} 個固定大區域（紫）`;
+      : `圖層A：${floors.length} 個閉合區域（紫）`;
 
   return {
     walls,
     floors,
-    note: `${regionNote}，再辨 ${walls.length} 段牆線（紅＝主牆、藍＝一般牆）。綠框由閉合牆線自動產生（拒碎小環），可命名；鎖定後才計地板。`,
+    note: `${regionNote} → 圖層B：區域邊建牆 ${fromRegions.length}＋區內隔間 ${interiors.length}（紅＝主牆、藍＝一般牆）。綠框拒碎小環，可命名；鎖定後才計地板。`,
   };
 }
