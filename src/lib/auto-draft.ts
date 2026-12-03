@@ -1,6 +1,13 @@
 /**
- * 本機啟發式自動底稿：對底圖像素做簡易邊緣／水平垂直線偵測。
- * 作為雲端 Vision 失敗或缺 key 時的回退；結果僅供人工微調。
+ * 圖面辨識（本機演算）：對底圖像素做簡易邊緣／水平垂直線偵測。
+ * UI 按鈕名稱為「圖面辨識」；結果為可編輯草稿，供人工微調。
+ *
+ * 目標（對齊產品）：
+ * 1. 識別圖面區域 → 綠框地板多邊形（可多間）
+ * 2. 識別牆面線條 → 牆段草稿（長度由圖面比例推算，可再人工覆寫）
+ * 3. 未識別者由人工「外牆／內牆／地板」補線與補長度
+ *
+ * 可調參數集中於 HEURISTIC；勿大翻架構。不上傳、無需 API key。
  */
 import type { FloorPolygon, Point, WallSegment } from "./types";
 import { newId } from "./units";
@@ -10,6 +17,41 @@ export interface AutoDraftResult {
   floors: FloorPolygon[];
   note: string;
 }
+
+/** 啟發式可調門檻（依 sample 平面圖微調；可再依實圖微調） */
+export const HEURISTIC = {
+  /** 降採樣最大邊（加速） */
+  maxSide: 1000,
+  /** 邊緣強度百分位（越低抓越多線） */
+  edgePercentile: 0.82,
+  /** 邊緣強度下限 */
+  minEdgeMag: 28,
+  /** 最短線長：相對短邊比例 */
+  minLineLenRatio: 0.04,
+  /** 最短線長：絕對像素下限（降採樣座標） */
+  minLineLenPx: 14,
+  /** 掃描步距 */
+  scanStep: 2,
+  /** 合併共線容差（軸向偏移） */
+  mergeAxisTol: 5,
+  /** 合併共線容差（端點／重疊） */
+  mergeEndTol: 18,
+  /** 共線延伸銜接間隙 */
+  linkGap: 14,
+  /** 輸出牆段上限 */
+  maxWalls: 64,
+  /** 輸出區域（綠框）上限 */
+  maxFloors: 12,
+  /** 房間相對圖幅面積下限／上限（避免噪點與整頁大框） */
+  minFloorAreaRatio: 0.01,
+  maxFloorAreaRatio: 0.72,
+  /** 外牆判定：距圖邊比例 */
+  borderMargin: 0.07,
+  /** 找房間時邊線覆蓋率門檻 */
+  roomEdgeCover: 0.55,
+  /** X／Y 軸線叢集容差 */
+  clusterTol: 7,
+} as const;
 
 function luminance(r: number, g: number, b: number): number {
   return 0.299 * r + 0.587 * g + 0.114 * b;
@@ -99,6 +141,10 @@ interface LineCandidate {
   orient: "h" | "v";
 }
 
+function lineLen(l: LineCandidate): number {
+  return Math.hypot(l.x2 - l.x1, l.y2 - l.y1);
+}
+
 /** 在邊緣圖上掃描水平／垂直長線段 */
 function extractOrthoLines(
   mag: Float32Array,
@@ -107,10 +153,14 @@ function extractOrthoLines(
   threshold: number,
 ): LineCandidate[] {
   const lines: LineCandidate[] = [];
-  const minLen = Math.max(24, Math.floor(Math.min(width, height) * 0.08));
+  const minLen = Math.max(
+    HEURISTIC.minLineLenPx,
+    Math.floor(Math.min(width, height) * HEURISTIC.minLineLenRatio),
+  );
+  const step = HEURISTIC.scanStep;
 
   // 水平
-  for (let y = 2; y < height - 2; y += 2) {
+  for (let y = 2; y < height - 2; y += step) {
     let runStart = -1;
     let runScore = 0;
     for (let x = 0; x < width; x++) {
@@ -138,10 +188,23 @@ function extractOrthoLines(
         runScore = 0;
       }
     }
+    if (runStart >= 0) {
+      const len = width - runStart;
+      if (len >= minLen) {
+        lines.push({
+          x1: runStart,
+          y1: y,
+          x2: width - 1,
+          y2: y,
+          score: runScore / len,
+          orient: "h",
+        });
+      }
+    }
   }
 
   // 垂直
-  for (let x = 2; x < width - 2; x += 2) {
+  for (let x = 2; x < width - 2; x += step) {
     let runStart = -1;
     let runScore = 0;
     for (let y = 0; y < height; y++) {
@@ -169,42 +232,270 @@ function extractOrthoLines(
         runScore = 0;
       }
     }
-  }
-
-  lines.sort((a, b) => b.score * Math.hypot(b.x2 - b.x1, b.y2 - b.y1) - a.score * Math.hypot(a.x2 - a.x1, a.y2 - a.y1));
-  return lines.slice(0, 40);
-}
-
-function mergeSimilar(lines: LineCandidate[]): LineCandidate[] {
-  const kept: LineCandidate[] = [];
-  for (const line of lines) {
-    const dup = kept.some((k) => {
-      if (k.orient !== line.orient) return false;
-      if (line.orient === "h") {
-        return (
-          Math.abs(k.y1 - line.y1) < 6 &&
-          Math.abs(k.x1 - line.x1) < 20 &&
-          Math.abs(k.x2 - line.x2) < 20
-        );
+    if (runStart >= 0) {
+      const len = height - runStart;
+      if (len >= minLen) {
+        lines.push({
+          x1: x,
+          y1: runStart,
+          x2: x,
+          y2: height - 1,
+          score: runScore / len,
+          orient: "v",
+        });
       }
-      return (
-        Math.abs(k.x1 - line.x1) < 6 &&
-        Math.abs(k.y1 - line.y1) < 20 &&
-        Math.abs(k.y2 - line.y2) < 20
-      );
-    });
-    if (!dup) kept.push(line);
+    }
   }
-  return kept;
+
+  lines.sort((a, b) => b.score * lineLen(b) - a.score * lineLen(a));
+  return lines;
 }
 
-function boundingFloor(
+/** 合併近似重複線，並把共線近接段接成更長牆 */
+function mergeAndLink(lines: LineCandidate[]): LineCandidate[] {
+  const axisTol = HEURISTIC.mergeAxisTol;
+  const endTol = HEURISTIC.mergeEndTol;
+  const gap = HEURISTIC.linkGap;
+
+  const h = lines
+    .filter((l) => l.orient === "h")
+    .map((l) => ({
+      ...l,
+      x1: Math.min(l.x1, l.x2),
+      x2: Math.max(l.x1, l.x2),
+    }))
+    .sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
+  const v = lines
+    .filter((l) => l.orient === "v")
+    .map((l) => ({
+      ...l,
+      y1: Math.min(l.y1, l.y2),
+      y2: Math.max(l.y1, l.y2),
+    }))
+    .sort((a, b) => a.x1 - b.x1 || a.y1 - b.y1);
+
+  function linkHorizontal(src: LineCandidate[]): LineCandidate[] {
+    const out: LineCandidate[] = [];
+    for (const line of src) {
+      let merged = false;
+      for (const k of out) {
+        if (Math.abs(k.y1 - line.y1) > axisTol) continue;
+        const overlap =
+          Math.min(k.x2, line.x2) - Math.max(k.x1, line.x1) >= -gap;
+        if (!overlap) continue;
+        k.x1 = Math.min(k.x1, line.x1);
+        k.x2 = Math.max(k.x2, line.x2);
+        k.y1 = (k.y1 + line.y1) / 2;
+        k.y2 = k.y1;
+        k.score = Math.max(k.score, line.score);
+        merged = true;
+        break;
+      }
+      if (!merged) out.push({ ...line });
+    }
+    // 去近重複
+    const kept: LineCandidate[] = [];
+    for (const line of out) {
+      const dup = kept.some(
+        (k) =>
+          Math.abs(k.y1 - line.y1) < axisTol &&
+          Math.abs(k.x1 - line.x1) < endTol &&
+          Math.abs(k.x2 - line.x2) < endTol,
+      );
+      if (!dup) kept.push(line);
+    }
+    return kept;
+  }
+
+  function linkVertical(src: LineCandidate[]): LineCandidate[] {
+    const out: LineCandidate[] = [];
+    for (const line of src) {
+      let merged = false;
+      for (const k of out) {
+        if (Math.abs(k.x1 - line.x1) > axisTol) continue;
+        const overlap =
+          Math.min(k.y2, line.y2) - Math.max(k.y1, line.y1) >= -gap;
+        if (!overlap) continue;
+        k.y1 = Math.min(k.y1, line.y1);
+        k.y2 = Math.max(k.y2, line.y2);
+        k.x1 = (k.x1 + line.x1) / 2;
+        k.x2 = k.x1;
+        k.score = Math.max(k.score, line.score);
+        merged = true;
+        break;
+      }
+      if (!merged) out.push({ ...line });
+    }
+    const kept: LineCandidate[] = [];
+    for (const line of out) {
+      const dup = kept.some(
+        (k) =>
+          Math.abs(k.x1 - line.x1) < axisTol &&
+          Math.abs(k.y1 - line.y1) < endTol &&
+          Math.abs(k.y2 - line.y2) < endTol,
+      );
+      if (!dup) kept.push(line);
+    }
+    return kept;
+  }
+
+  const merged = [...linkHorizontal(h), ...linkVertical(v)];
+  merged.sort((a, b) => b.score * lineLen(b) - a.score * lineLen(a));
+  return merged.slice(0, HEURISTIC.maxWalls);
+}
+
+function clusterAxes(values: number[], tol: number): number[] {
+  if (values.length === 0) return [];
+  const sorted = [...values].sort((a, b) => a - b);
+  const groups: number[][] = [[sorted[0]]];
+  for (let i = 1; i < sorted.length; i++) {
+    const g = groups[groups.length - 1];
+    if (sorted[i] - g[g.length - 1] <= tol) g.push(sorted[i]);
+    else groups.push([sorted[i]]);
+  }
+  return groups.map((g) => g.reduce((a, b) => a + b, 0) / g.length);
+}
+
+function edgeCoverage(
+  orient: "h" | "v",
+  fixed: number,
+  from: number,
+  to: number,
+  lines: LineCandidate[],
+  tol: number,
+): number {
+  const span = Math.max(1, to - from);
+  let covered = 0;
+  for (const l of lines) {
+    if (l.orient !== orient) continue;
+    if (orient === "h") {
+      if (Math.abs(l.y1 - fixed) > tol) continue;
+      const a = Math.max(from, Math.min(l.x1, l.x2));
+      const b = Math.min(to, Math.max(l.x1, l.x2));
+      if (b > a) covered += b - a;
+    } else {
+      if (Math.abs(l.x1 - fixed) > tol) continue;
+      const a = Math.max(from, Math.min(l.y1, l.y2));
+      const b = Math.min(to, Math.max(l.y1, l.y2));
+      if (b > a) covered += b - a;
+    }
+  }
+  return Math.min(1, covered / span);
+}
+
+/** 由正交牆線推多個軸對齊房間綠框（貼牆矩形） */
+function findRoomFloors(
+  lines: LineCandidate[],
+  width: number,
+  height: number,
+  invScale: number,
+): FloorPolygon[] {
+  const hLines = lines.filter((l) => l.orient === "h");
+  const vLines = lines.filter((l) => l.orient === "v");
+  if (hLines.length < 2 || vLines.length < 2) return [];
+
+  const ys = clusterAxes(
+    hLines.map((l) => l.y1),
+    HEURISTIC.clusterTol,
+  );
+  const xs = clusterAxes(
+    vLines.map((l) => l.x1),
+    HEURISTIC.clusterTol,
+  );
+  if (ys.length < 2 || xs.length < 2) return [];
+
+  const pageArea = width * height;
+  type Cand = { minX: number; minY: number; maxX: number; maxY: number; score: number };
+  const cands: Cand[] = [];
+  const coverTol = HEURISTIC.clusterTol + 2;
+
+  for (let i = 0; i < ys.length; i++) {
+    for (let j = i + 1; j < ys.length; j++) {
+      const minY = ys[i];
+      const maxY = ys[j];
+      if (maxY - minY < HEURISTIC.minLineLenPx) continue;
+      for (let a = 0; a < xs.length; a++) {
+        for (let b = a + 1; b < xs.length; b++) {
+          const minX = xs[a];
+          const maxX = xs[b];
+          if (maxX - minX < HEURISTIC.minLineLenPx) continue;
+          const area = (maxX - minX) * (maxY - minY);
+          const ratio = area / pageArea;
+          if (
+            ratio < HEURISTIC.minFloorAreaRatio ||
+            ratio > HEURISTIC.maxFloorAreaRatio
+          ) {
+            continue;
+          }
+          const top = edgeCoverage("h", minY, minX, maxX, hLines, coverTol);
+          const bottom = edgeCoverage("h", maxY, minX, maxX, hLines, coverTol);
+          const left = edgeCoverage("v", minX, minY, maxY, vLines, coverTol);
+          const right = edgeCoverage("v", maxX, minY, maxY, vLines, coverTol);
+          const edges = [top, bottom, left, right];
+          if (edges.filter((c) => c >= HEURISTIC.roomEdgeCover).length < 3) {
+            continue;
+          }
+          const score = edges.reduce((s, c) => s + c, 0);
+          cands.push({ minX, minY, maxX, maxY, score });
+        }
+      }
+    }
+  }
+
+  cands.sort((a, b) => b.score - a.score);
+
+  // 去掉高度重疊的較差候選（保留較貼牆／較小房間優先）
+  const picked: Cand[] = [];
+  for (const c of cands) {
+    const overlaps = picked.some((p) => {
+      const ix = Math.max(
+        0,
+        Math.min(c.maxX, p.maxX) - Math.max(c.minX, p.minX),
+      );
+      const iy = Math.max(
+        0,
+        Math.min(c.maxY, p.maxY) - Math.max(c.minY, p.minY),
+      );
+      const inter = ix * iy;
+      const smaller =
+        Math.min(
+          (c.maxX - c.minX) * (c.maxY - c.minY),
+          (p.maxX - p.minX) * (p.maxY - p.minY),
+        ) || 1;
+      return inter / smaller > 0.65;
+    });
+    if (!overlaps) picked.push(c);
+    if (picked.length >= HEURISTIC.maxFloors) break;
+  }
+
+  // 較小房間優先標註（較貼實際空間）；同分維持分數序
+  picked.sort(
+    (a, b) =>
+      (a.maxX - a.minX) * (a.maxY - a.minY) -
+      (b.maxX - b.minX) * (b.maxY - b.minY),
+  );
+
+  return picked.map((c, i) => ({
+    id: newId(),
+    points: [
+      { x: c.minX * invScale, y: c.minY * invScale },
+      { x: c.maxX * invScale, y: c.minY * invScale },
+      { x: c.maxX * invScale, y: c.maxY * invScale },
+      { x: c.minX * invScale, y: c.maxY * invScale },
+    ] satisfies Point[],
+    draft: true,
+    label: `自動區域 ${i + 1}`,
+  }));
+}
+
+/** 找不到房間時：以牆線緊包圍盒當單一綠框（略微內縮貼牆） */
+function fallbackBoundingFloor(
   lines: LineCandidate[],
   width: number,
   height: number,
   invScale: number,
 ): FloorPolygon | null {
-  if (lines.length < 4) return null;
+  if (lines.length < 3) return null;
   let minX = width;
   let minY = height;
   let maxX = 0;
@@ -215,24 +506,26 @@ function boundingFloor(
     minY = Math.min(minY, l.y1, l.y2);
     maxY = Math.max(maxY, l.y1, l.y2);
   }
-  const pad = 4;
-  minX = Math.max(0, minX - pad);
-  minY = Math.max(0, minY - pad);
-  maxX = Math.min(width - 1, maxX + pad);
-  maxY = Math.min(height - 1, maxY + pad);
+  // 內縮貼牆，避免舊版外擴 pad 造成綠框飄出牆外
+  const inset = 2;
+  minX = Math.min(width - 8, Math.max(0, minX + inset));
+  minY = Math.min(height - 8, Math.max(0, minY + inset));
+  maxX = Math.max(minX + 8, Math.min(width - 1, maxX - inset));
+  maxY = Math.max(minY + 8, Math.min(height - 1, maxY - inset));
   if (maxX - minX < 20 || maxY - minY < 20) return null;
+  const ratio = ((maxX - minX) * (maxY - minY)) / (width * height);
+  if (ratio > 0.9) return null;
 
-  const points: Point[] = [
-    { x: minX * invScale, y: minY * invScale },
-    { x: maxX * invScale, y: minY * invScale },
-    { x: maxX * invScale, y: maxY * invScale },
-    { x: minX * invScale, y: maxY * invScale },
-  ];
   return {
     id: newId(),
-    points,
+    points: [
+      { x: minX * invScale, y: minY * invScale },
+      { x: maxX * invScale, y: minY * invScale },
+      { x: maxX * invScale, y: maxY * invScale },
+      { x: minX * invScale, y: maxY * invScale },
+    ],
     draft: true,
-    label: "自動地板草稿",
+    label: "自動區域草稿",
   };
 }
 
@@ -253,21 +546,23 @@ export async function runLocalAutoDraft(
   }
   ctx.drawImage(image, 0, 0, opts.sourceWidth, opts.sourceHeight);
   const full = ctx.getImageData(0, 0, opts.sourceWidth, opts.sourceHeight);
-  const { data: small, scale } = downsample(full, 900);
+  const { data: small, scale } = downsample(full, HEURISTIC.maxSide);
   const inv = 1 / scale;
   const gray = toGray(small);
   const mag = sobelMagnitude(gray, small.width, small.height);
-  const thr = Math.max(40, percentile(mag, 0.88));
+  const thr = Math.max(
+    HEURISTIC.minEdgeMag,
+    percentile(mag, HEURISTIC.edgePercentile),
+  );
   const raw = extractOrthoLines(mag, small.width, small.height, thr);
-  const merged = mergeSimilar(raw);
+  const merged = mergeAndLink(raw);
 
   const walls: WallSegment[] = merged.map((l, i) => {
-    // 外框附近視為外牆，其餘內牆（啟發式）
     const nearBorder =
-      Math.min(l.x1, l.x2) < small.width * 0.08 ||
-      Math.max(l.x1, l.x2) > small.width * 0.92 ||
-      Math.min(l.y1, l.y2) < small.height * 0.08 ||
-      Math.max(l.y1, l.y2) > small.height * 0.92;
+      Math.min(l.x1, l.x2) < small.width * HEURISTIC.borderMargin ||
+      Math.max(l.x1, l.x2) > small.width * (1 - HEURISTIC.borderMargin) ||
+      Math.min(l.y1, l.y2) < small.height * HEURISTIC.borderMargin ||
+      Math.max(l.y1, l.y2) > small.height * (1 - HEURISTIC.borderMargin);
     return {
       id: newId(),
       kind: nearBorder ? "exterior" : "interior",
@@ -281,12 +576,15 @@ export async function runLocalAutoDraft(
     };
   });
 
-  const floor = boundingFloor(merged, small.width, small.height, inv);
-  const floors = floor ? [floor] : [];
+  let floors = findRoomFloors(merged, small.width, small.height, inv);
+  if (floors.length === 0) {
+    const one = fallbackBoundingFloor(merged, small.width, small.height, inv);
+    floors = one ? [one] : [];
+  }
 
   return {
     walls,
     floors,
-    note: `本機啟發式產生 ${walls.length} 段牆草稿、${floors.length} 個地板草稿；請人工確認後再計入面積。`,
+    note: `圖面辨識產生 ${walls.length} 段牆草稿、${floors.length} 個區域綠框；長度依圖面比例推算，可用「選取」微調綠框／牆長，或以「外牆／內牆／地板」補未識別線段。請確認後再計入面積。`,
   };
 }

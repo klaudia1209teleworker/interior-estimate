@@ -1,8 +1,8 @@
 # 室內估價工期（interior-estimate）
 
-本機網頁 App：上傳平面圖 → 圖面基本資料 → **雲端 Vision 自動導入**（失敗回退本機啟發式，品質較弱）→ 人工微調 → 面積（m²／坪）→ 施工／預算／收款／單一專案甘特。
+本機網頁 App：上傳平面圖 → 圖面基本資料 → **圖面辨識**（本機演算）→ 人工微調 → 面積（m²／坪）→ 施工／預算／收款／單一專案甘特。
 
-資料存於瀏覽器 **IndexedDB**；App **不上雲託管**。Vision 僅在自動導入時經本機 API 轉送縮圖。
+資料存於瀏覽器 **IndexedDB**；App **不上雲託管**；圖面辨識**不上傳**、無需 API key。
 
 ## 本機路徑
 
@@ -21,20 +21,12 @@ npm run dev
 
 瀏覽器開啟 [http://localhost:3000](http://localhost:3000)（或你指定的 port）。
 
-### Vision API key（最終使用者自備）
-
-1. 開啟 App 後，於**首頁「OpenAI API key（Vision 導入）」**貼上 key，按「儲存於本機」
-2. 金鑰僅存**本機瀏覽器 localStorage**，不會寫入 git 或伺服器檔案；可於同一區塊「更換」或「清除」
-3. 專案頁頂部亦有精簡設定列
-4. Vision 優先使用使用者 key；其次才回退開發用 `.env.local`（可選：`cp .env.example .env.local`）
-5. 兩者皆無時：確認圖面資料後會自動回退「本機啟發式」（品質較弱），並顯示繁中提示
-
 ## 快速體驗
 
-1. 首頁設定 OpenAI API key（建議）→「新建專案」
+1. 首頁「新建專案」
 2. 右側上傳 `public/sample-floorplan.pdf`（或任意平面圖）；PDF 可選頁
-3. 填寫並確認「圖面基本資料」（紙幅、方向、繪圖比例如 1:50）→ **自動觸發 Vision 導入**
-4. 結果為可編輯草稿；可用「Vision 導入」重跑，或「本機啟發式」強制不上傳；必要時用「比例尺」兩點覆寫校正
+3. 填寫並確認「圖面基本資料」（紙幅、方向、繪圖比例如 1:50）→ **自動觸發圖面辨識**
+4. 結果為可編輯草稿：選取綠框可拖移／拉角邊；可用「圖面辨識」重跑；缺漏牆線用「外牆／內牆」補畫並覆寫長度
 5. 確認草稿後，面積彙總於右側
 6. 「施工」→「預算」→「收款」→「甘特」
 
@@ -44,4 +36,4 @@ npm run dev
 
 ## 技術
 
-Next.js（App Router）+ TypeScript + Tailwind + Dexie + pdfjs-dist（本機 worker）+ OpenAI Vision（可選）。
+Next.js（App Router）+ TypeScript + Tailwind + Dexie + pdfjs-dist（本機 worker）+ 本機圖面辨識（啟發式）。

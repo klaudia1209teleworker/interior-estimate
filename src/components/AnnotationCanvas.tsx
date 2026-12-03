@@ -10,7 +10,12 @@ import {
 } from "react";
 import {
   distancePx,
+  hitTestFloor,
+  hitTestFloorHandle,
   hitTestWall,
+  isPolygonEditable,
+  movePolygonEdge,
+  translatePolygon,
   wallLengthM,
   wallScaledLengthM,
 } from "@/lib/area";
@@ -24,6 +29,27 @@ import type {
   WallSegment,
 } from "@/lib/types";
 import { newId } from "@/lib/units";
+
+type FloorDrag =
+  | {
+      mode: "move";
+      id: string;
+      start: Point;
+      origPoints: Point[];
+    }
+  | {
+      mode: "vertex";
+      id: string;
+      index: number;
+      origPoints: Point[];
+    }
+  | {
+      mode: "edge";
+      id: string;
+      index: number;
+      start: Point;
+      origPoints: Point[];
+    };
 
 export interface OverlayPageImage {
   page: number;
@@ -169,6 +195,7 @@ function paint(
     view: ViewState;
     metersPerPixel: number | null;
     selectedWallId: string | null;
+    selectedFloorId: string | null;
     alignMode: boolean;
   },
 ) {
@@ -214,6 +241,7 @@ function paint(
     pageNativeHeight,
     metersPerPixel,
     selectedWallId,
+    selectedFloorId,
     alignMode,
   } = props;
 
@@ -257,20 +285,47 @@ function paint(
 
   for (const floor of annotation.floors) {
     if (floor.points.length < 2) continue;
+    const selected = floor.id === selectedFloorId;
     ctx.beginPath();
     floor.points.forEach((p, i) =>
       i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y),
     );
     if (floor.points.length >= 3) ctx.closePath();
-    ctx.fillStyle = floor.draft
-      ? "rgba(34, 197, 94, 0.12)"
-      : "rgba(34, 197, 94, 0.22)";
+    ctx.fillStyle = selected
+      ? "rgba(21, 128, 61, 0.28)"
+      : floor.draft
+        ? "rgba(34, 197, 94, 0.12)"
+        : "rgba(34, 197, 94, 0.22)";
     ctx.fill();
-    ctx.strokeStyle = floor.draft ? "#15803d" : "#166534";
-    ctx.lineWidth = 2 / view.zoom;
+    ctx.strokeStyle = selected ? "#14532d" : floor.draft ? "#15803d" : "#166534";
+    ctx.lineWidth = (selected ? 3 : 2) / view.zoom;
     ctx.setLineDash(floor.draft ? [8 / view.zoom, 6 / view.zoom] : []);
     ctx.stroke();
     ctx.setLineDash([]);
+    if (selected && floor.points.length >= 3) {
+      const hs = 5 / view.zoom;
+      for (let i = 0; i < floor.points.length; i++) {
+        const a = floor.points[i];
+        const b = floor.points[(i + 1) % floor.points.length];
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        ctx.beginPath();
+        ctx.rect(mid.x - hs * 0.7, mid.y - hs * 0.7, hs * 1.4, hs * 1.4);
+        ctx.fillStyle = "#fff";
+        ctx.fill();
+        ctx.strokeStyle = "#14532d";
+        ctx.lineWidth = 1.2 / view.zoom;
+        ctx.stroke();
+      }
+      for (const p of floor.points) {
+        ctx.beginPath();
+        ctx.rect(p.x - hs, p.y - hs, hs * 2, hs * 2);
+        ctx.fillStyle = "#15803d";
+        ctx.fill();
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 1.2 / view.zoom;
+        ctx.stroke();
+      }
+    }
   }
 
   for (const wall of annotation.walls) {
@@ -451,7 +506,24 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       ox: number;
       oy: number;
     } | null>(null);
+    const floorDrag = useRef<FloorDrag | null>(null);
+    const [selectedFloorId, setSelectedFloorId] = useState<string | null>(null);
     const [hover, setHover] = useState<Point | null>(null);
+
+    useEffect(() => {
+      if (selectedWallId) setSelectedFloorId(null);
+    }, [selectedWallId]);
+
+    function updateFloorPoints(id: string, points: Point[]) {
+      if (!isPolygonEditable(points)) return;
+      onAnnotationChange({
+        ...annotation,
+        floors: annotation.floors.map((f) =>
+          f.id === id ? { ...f, points } : f,
+        ),
+        updatedAt: Date.now(),
+      });
+    }
 
     function applyView(next: ViewState) {
       setView(next);
@@ -579,6 +651,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         view,
         metersPerPixel,
         selectedWallId,
+        selectedFloorId,
         alignMode,
       });
     }, [
@@ -597,6 +670,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       pageNativeWidth,
       scale,
       scaleDraft,
+      selectedFloorId,
       selectedWallId,
       tool,
       view,
@@ -630,6 +704,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           view,
           metersPerPixel,
           selectedWallId,
+          selectedFloorId,
           alignMode,
         });
       };
@@ -649,6 +724,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       pageNativeWidth,
       scale,
       scaleDraft,
+      selectedFloorId,
       selectedWallId,
       tool,
       view,
@@ -727,23 +803,37 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         if (ev.key === "Escape") {
           setDraftPoints([]);
           setScaleDraft(null);
-          if (!alignMode) onSelectWall(null);
+          floorDrag.current = null;
+          if (!alignMode) {
+            onSelectWall(null);
+            setSelectedFloorId(null);
+          }
         }
         if (ev.key === "Enter" && !alignMode) {
           finishDraft(draftPoints, tool);
         }
         if (
           (ev.key === "Backspace" || ev.key === "Delete") &&
-          selectedWallId &&
           !alignMode &&
           tool === "select"
         ) {
-          onAnnotationChange({
-            ...annotation,
-            walls: annotation.walls.filter((w) => w.id !== selectedWallId),
-            updatedAt: Date.now(),
-          });
-          onSelectWall(null);
+          if (selectedFloorId) {
+            onAnnotationChange({
+              ...annotation,
+              floors: annotation.floors.filter((f) => f.id !== selectedFloorId),
+              updatedAt: Date.now(),
+            });
+            setSelectedFloorId(null);
+            return;
+          }
+          if (selectedWallId) {
+            onAnnotationChange({
+              ...annotation,
+              walls: annotation.walls.filter((w) => w.id !== selectedWallId),
+              updatedAt: Date.now(),
+            });
+            onSelectWall(null);
+          }
         }
       };
       window.addEventListener("keydown", onKey);
@@ -755,6 +845,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       draftPoints,
       onAnnotationChange,
       onSelectWall,
+      selectedFloorId,
       selectedWallId,
       tool,
       wallHeightM,
@@ -788,10 +879,55 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       }
 
       const pt = canvasToImage(e.clientX, e.clientY, canvas, view);
+      const handleTol = 10 / view.zoom;
+      const edgeTol = 8 / view.zoom;
 
       if (tool === "select") {
-        const hit = hitTestWall(annotation.walls, pt, 8 / view.zoom);
-        onSelectWall(hit ? hit.id : null);
+        // 已選綠框：優先命中角／邊控制點（拉尺寸）
+        if (selectedFloorId) {
+          const selected = annotation.floors.find(
+            (f) => f.id === selectedFloorId,
+          );
+          if (selected) {
+            const handle = hitTestFloorHandle(selected, pt, handleTol);
+            if (handle?.kind === "vertex") {
+              floorDrag.current = {
+                mode: "vertex",
+                id: selected.id,
+                index: handle.index,
+                origPoints: selected.points.map((p) => ({ ...p })),
+              };
+              return;
+            }
+            if (handle?.kind === "edge") {
+              floorDrag.current = {
+                mode: "edge",
+                id: selected.id,
+                index: handle.index,
+                start: pt,
+                origPoints: selected.points.map((p) => ({ ...p })),
+              };
+              return;
+            }
+          }
+        }
+
+        const floorHit = hitTestFloor(annotation.floors, pt, edgeTol);
+        if (floorHit) {
+          setSelectedFloorId(floorHit.id);
+          onSelectWall(null);
+          floorDrag.current = {
+            mode: "move",
+            id: floorHit.id,
+            start: pt,
+            origPoints: floorHit.points.map((p) => ({ ...p })),
+          };
+          return;
+        }
+
+        const wallHit = hitTestWall(annotation.walls, pt, edgeTol);
+        setSelectedFloorId(null);
+        onSelectWall(wallHit ? wallHit.id : null);
         return;
       }
 
@@ -844,6 +980,38 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         }));
         return;
       }
+
+      const drag = floorDrag.current;
+      if (drag && tool === "select") {
+        const pt = canvasToImage(e.clientX, e.clientY, canvas, view);
+        if (drag.mode === "move") {
+          updateFloorPoints(
+            drag.id,
+            translatePolygon(
+              drag.origPoints,
+              pt.x - drag.start.x,
+              pt.y - drag.start.y,
+            ),
+          );
+        } else if (drag.mode === "vertex") {
+          const next = drag.origPoints.map((p, i) =>
+            i === drag.index ? { x: pt.x, y: pt.y } : { ...p },
+          );
+          updateFloorPoints(drag.id, next);
+        } else {
+          updateFloorPoints(
+            drag.id,
+            movePolygonEdge(
+              drag.origPoints,
+              drag.index,
+              pt.x - drag.start.x,
+              pt.y - drag.start.y,
+            ),
+          );
+        }
+        return;
+      }
+
       setHover(canvasToImage(e.clientX, e.clientY, canvas, view));
     };
 
@@ -851,6 +1019,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       setPanning(false);
       panStart.current = null;
       alignDrag.current = null;
+      floorDrag.current = null;
     };
 
     return (
@@ -877,7 +1046,9 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         <div className="pointer-events-none absolute bottom-3 left-3 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-900 shadow-sm">
           {alignMode
             ? "對齊模式：拖曳平移底圖 · 滾輪縮放底圖 · 完成後請按「鎖定對齊」"
-            : "請用工具列 ＋／－ 縮放 · Alt／中鍵平移 · Enter／雙擊完成 · Esc 取消"}
+            : tool === "select"
+              ? "選取：點綠框可拖移；拉角／邊點可改尺寸 · 點牆線選牆長 · Delete 刪除"
+              : "請用工具列 ＋／－ 縮放 · Alt／中鍵平移 · Enter／雙擊完成 · Esc 取消"}
         </div>
       </div>
     );

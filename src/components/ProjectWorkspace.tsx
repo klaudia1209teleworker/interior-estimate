@@ -7,7 +7,6 @@ import {
   type AnnotationCanvasHandle,
   type OverlayPageImage,
 } from "@/components/AnnotationCanvas";
-import { ApiKeySettings } from "@/components/ApiKeySettings";
 import { AreaSummaryPanel } from "@/components/AreaSummaryPanel";
 import { BudgetPanel } from "@/components/BudgetPanel";
 import { ConstructionPanel } from "@/components/ConstructionPanel";
@@ -33,11 +32,6 @@ import {
 import { PageImageCache } from "@/lib/page-images";
 import { loadHtmlImage } from "@/lib/pdf";
 import type { DrawingMeta, EditorTool, PageAlignment } from "@/lib/types";
-import {
-  imageSourceToJpegDataUrl,
-  requestVisionDraft,
-  VisionDraftError,
-} from "@/lib/vision-draft";
 
 const TOOLS: { id: EditorTool; label: string }[] = [
   { id: "pan", label: "平移" },
@@ -246,7 +240,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
 
   if (loading) {
     return (
-      <div className="flex flex-1 items-center justify-center text-slate-600">
+      <div className="flex flex-1 items-center justify-center bg-[#e8edf2] text-slate-800">
         載入中…
       </div>
     );
@@ -254,9 +248,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
 
   if (error || !project) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-slate-700">
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-[#e8edf2] text-slate-800">
         <p>{error ?? "找不到專案"}</p>
-        <Link href="/" className="text-teal-700 underline">
+        <Link href="/" className="font-medium text-teal-800 underline">
           回到列表
         </Link>
       </div>
@@ -274,18 +268,14 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   }
 
   /**
-   * mode=vision：優先雲端 Vision，失敗／缺 key 回退本機啟發式
-   * mode=local：僅本機啟發式
-   * metaOverride：剛確認圖面資料時傳入，避免 state 尚未刷新
+   * 圖面辨識：僅本機演算（不上傳、無需 API key）。
+   * metaOverride：剛確認圖面資料時傳入，避免 state 尚未刷新。
    */
-  async function runAutoImport(
-    mode: "vision" | "local",
-    metaOverride?: DrawingMeta,
-  ) {
+  async function runFloorplanRecognition(metaOverride?: DrawingMeta) {
     if (!project) return;
     const meta = metaOverride ?? floorPlan?.drawingMeta;
     if (!isDrawingMetaComplete(meta)) {
-      setAutoMsg("請先完成圖面基本資料後再執行自動導入");
+      setAutoMsg("請先完成圖面基本資料後再執行圖面辨識");
       setTab("plan");
       return;
     }
@@ -307,52 +297,15 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
 
     autoBusyRef.current = true;
     setAutoBusy(true);
-    setAutoMsg(
-      mode === "vision"
-        ? "正在以雲端 Vision 辨識平面圖…"
-        : "正在執行本機啟發式底稿…",
-    );
+    setAutoMsg("正在辨識圖面區域與牆線…");
 
     try {
       const img = await loadHtmlImage(pageImageUrl);
-      let result;
-      let usedFallback = false;
-      let fallbackReason = "";
-
-      if (mode === "vision") {
-        try {
-          const thumb = await imageSourceToJpegDataUrl(img, width, height);
-          result = await requestVisionDraft({
-            imageDataUrl: thumb.dataUrl,
-            drawingMeta: meta,
-            imageWidth: width,
-            imageHeight: height,
-            wallHeightM,
-          });
-        } catch (e) {
-          usedFallback = true;
-          if (e instanceof VisionDraftError) {
-            fallbackReason =
-              e.code === "MISSING_API_KEY"
-                ? "尚未設定 OpenAI API key（請於頁首或首頁設定），改用本機啟發式（品質較弱）。"
-                : `${e.message}，改用本機啟發式（品質較弱）。`;
-          } else {
-            fallbackReason = "雲端 Vision 失敗，改用本機啟發式。";
-          }
-          setAutoMsg(`${fallbackReason}執行中…`);
-          result = await runLocalAutoDraft(img, {
-            wallHeightM,
-            sourceWidth: width,
-            sourceHeight: height,
-          });
-        }
-      } else {
-        result = await runLocalAutoDraft(img, {
-          wallHeightM,
-          sourceWidth: width,
-          sourceHeight: height,
-        });
-      }
+      const result = await runLocalAutoDraft(img, {
+        wallHeightM,
+        sourceWidth: width,
+        sourceHeight: height,
+      });
 
       await persistAnnotation({
         ...currentAnn,
@@ -366,11 +319,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
         ],
         updatedAt: Date.now(),
       });
-      setAutoMsg(
-        usedFallback ? `${fallbackReason}${result.note}` : result.note,
-      );
+      setAutoMsg(result.note);
     } catch (e) {
-      setAutoMsg(e instanceof Error ? e.message : "自動導入失敗");
+      setAutoMsg(e instanceof Error ? e.message : "圖面辨識失敗");
     } finally {
       autoBusyRef.current = false;
       setAutoBusy(false);
@@ -413,9 +364,6 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             }
           />
         </label>
-        <div className="basis-full sm:ml-auto sm:basis-auto">
-          <ApiKeySettings variant="compact" />
-        </div>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
@@ -482,19 +430,10 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               type="button"
               disabled={autoBusy || !pageImageUrl || !canAnnotate}
               className={TOOLBAR_BTN_ACCENT}
-              title="優先雲端 Vision；缺 key 或失敗時回退本機啟發式"
-              onClick={() => void runAutoImport("vision")}
+              title="本機辨識區域綠框與牆線（不上傳）"
+              onClick={() => void runFloorplanRecognition()}
             >
-              {autoBusy ? "導入中…" : "Vision 導入"}
-            </button>
-            <button
-              type="button"
-              disabled={autoBusy || !pageImageUrl || !canAnnotate}
-              className={TOOLBAR_BTN}
-              title="僅本機啟發式，不上傳圖面"
-              onClick={() => void runAutoImport("local")}
-            >
-              本機啟發式
+              {autoBusy ? "辨識中…" : "圖面辨識"}
             </button>
             <button
               type="button"
@@ -506,8 +445,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
           </div>
           {floorPlan?.pageImageBlob && !metaReady && (
             <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950">
-              已上傳底圖。請先於右側填寫並確認「圖面基本資料」（紙幅、繪圖比例），確認後會自動嘗試 Vision
-              導入，亦可手動標註。
+              已上傳底圖。請先於右側填寫並確認「圖面基本資料」（紙幅、繪圖比例），確認後會自動執行圖面辨識，亦可手動標註。
             </p>
           )}
           {metaReady && floorPlan?.drawingMeta && (
@@ -627,10 +565,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                         ...floorPlan,
                         drawingMeta: meta,
                       });
-                      setAutoMsg(
-                        "圖面基本資料已確認，正在嘗試雲端 Vision 導入…",
-                      );
-                      await runAutoImport("vision", meta);
+                      setAutoMsg("圖面基本資料已確認，正在執行圖面辨識…");
+                      await runFloorplanRecognition(meta);
                     }}
                   />
                 )}
