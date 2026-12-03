@@ -21,9 +21,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="zh-Hant"
-      className={`${sourceSans.variable} ${sourceSerif.variable} h-full antialiased`}
+      className={`${sourceSans.variable} ${sourceSerif.variable} h-full bg-[#e8edf2] antialiased`}
     >
-      <body className="flex min-h-full flex-col">{children}</body>
+      <body className="flex min-h-full flex-col bg-[#e8edf2] text-slate-900">
+        {children}
+      </body>
     </html>
   );
 }

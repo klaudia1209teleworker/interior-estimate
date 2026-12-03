@@ -147,6 +147,135 @@ export function hitTestWall(
   return best;
 }
 
+/** 點是否在多邊形內（含邊界；ray casting） */
+export function pointInPolygon(p: Point, points: Point[]): boolean {
+  if (points.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const xi = points[i].x;
+    const yi = points[i].y;
+    const xj = points[j].x;
+    const yj = points[j].y;
+    const denom = yj - yi || 1e-12;
+    const intersect =
+      yi > p.y !== yj > p.y &&
+      p.x < ((xj - xi) * (p.y - yi)) / denom + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/** 封閉多邊形邊距（含最後一點連回起點） */
+export function distPointToPolygonEdgePx(p: Point, points: Point[]): number {
+  if (points.length < 2) return Infinity;
+  let best = Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    best = Math.min(best, distPointToSegmentPx(p, a, b));
+  }
+  return best;
+}
+
+export type FloorHandle =
+  | { kind: "vertex"; index: number }
+  | { kind: "edge"; index: number };
+
+/** 命中地板頂點或邊中點控制點（影像座標） */
+export function hitTestFloorHandle(
+  floor: FloorPolygon,
+  p: Point,
+  thresholdPx: number,
+): FloorHandle | null {
+  const pts = floor.points;
+  if (pts.length < 2) return null;
+  let bestVertex: { index: number; dist: number } | null = null;
+  for (let i = 0; i < pts.length; i++) {
+    const d = distancePx(p, pts[i]);
+    if (d <= thresholdPx && (!bestVertex || d < bestVertex.dist)) {
+      bestVertex = { index: i, dist: d };
+    }
+  }
+  if (bestVertex) return { kind: "vertex", index: bestVertex.index };
+
+  let bestEdge: { index: number; dist: number } | null = null;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const d = distancePx(p, mid);
+    if (d <= thresholdPx && (!bestEdge || d < bestEdge.dist)) {
+      bestEdge = { index: i, dist: d };
+    }
+  }
+  if (bestEdge) return { kind: "edge", index: bestEdge.index };
+  return null;
+}
+
+/**
+ * 選取命中地板（由上到下／後畫優先）。
+ * 優先邊線容差，其次點在多邊形內。
+ */
+export function hitTestFloor(
+  floors: FloorPolygon[],
+  p: Point,
+  edgeThresholdPx: number,
+): FloorPolygon | null {
+  for (let i = floors.length - 1; i >= 0; i--) {
+    const f = floors[i];
+    if (f.points.length < 3) continue;
+    if (distPointToPolygonEdgePx(p, f.points) <= edgeThresholdPx) return f;
+    if (pointInPolygon(p, f.points)) return f;
+  }
+  return null;
+}
+
+/** 平移多邊形全部頂點 */
+export function translatePolygon(points: Point[], dx: number, dy: number): Point[] {
+  return points.map((pt) => ({ x: pt.x + dx, y: pt.y + dy }));
+}
+
+/** 拉動單一邊：近似軸對齊時只沿法向移動兩端點 */
+export function movePolygonEdge(
+  points: Point[],
+  edgeIndex: number,
+  dx: number,
+  dy: number,
+): Point[] {
+  const n = points.length;
+  if (n < 2 || edgeIndex < 0 || edgeIndex >= n) return points;
+  const i0 = edgeIndex;
+  const i1 = (edgeIndex + 1) % n;
+  const a = points[i0];
+  const b = points[i1];
+  const ex = b.x - a.x;
+  const ey = b.y - a.y;
+  const next = points.map((pt) => ({ ...pt }));
+  if (Math.abs(ex) >= Math.abs(ey) * 3) {
+    next[i0] = { x: a.x, y: a.y + dy };
+    next[i1] = { x: b.x, y: b.y + dy };
+  } else if (Math.abs(ey) >= Math.abs(ex) * 3) {
+    next[i0] = { x: a.x + dx, y: a.y };
+    next[i1] = { x: b.x + dx, y: b.y };
+  } else {
+    next[i0] = { x: a.x + dx, y: a.y + dy };
+    next[i1] = { x: b.x + dx, y: b.y + dy };
+  }
+  return next;
+}
+
+/** 避免拉成退化多邊形（面積過小或邊過短） */
+export function isPolygonEditable(points: Point[], minSidePx = 8): boolean {
+  if (points.length < 3) return false;
+  if (polygonAreaPx2(points) < minSidePx * minSidePx) return false;
+  for (let i = 0; i < points.length; i++) {
+    if (distancePx(points[i], points[(i + 1) % points.length]) < minSidePx) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function floorAreaM2(
   floor: FloorPolygon,
   mPerPx: number | null,

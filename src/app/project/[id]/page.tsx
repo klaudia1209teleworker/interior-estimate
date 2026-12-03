@@ -16,10 +16,10 @@ export default function ProjectPage({
   params: Promise<{ id: string }>;
 }) {
   return (
-    <main className="flex min-h-screen flex-1 flex-col">
+    <main className="flex min-h-screen flex-1 flex-col bg-[#e8edf2] text-slate-900">
       <Suspense
         fallback={
-          <div className="flex flex-1 items-center justify-center text-slate-600">
+          <div className="flex flex-1 items-center justify-center bg-white text-slate-700">
             載入專案…
           </div>
         }

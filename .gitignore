@@ -30,9 +30,8 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files（允許提交範本）
+# env files（本專案無需 OPENAI_*；仍忽略本機 env）
 .env*
-!.env.example
 
 # vercel
 .vercel

@@ -1,14 +1,15 @@
 @import "tailwindcss";
 
 :root {
-  /* 淺色工具型 UI：冷灰底＋深字，避免紫白／奶油 terracotta */
+  /* 全站強制淺色高對比：冷灰底＋深字；避免紫白／奶油 terracotta／深色頁 */
+  color-scheme: light only;
   --background: #e8edf2;
   --foreground: #0f172a;
   --panel: #ffffff;
   --accent: #0f766e;
   --accent-soft: #ccfbf1;
   --line: #cbd5e1;
-  --muted: #64748b;
+  --muted: #475569;
   --warn: #b45309;
 }
 
@@ -22,14 +23,32 @@
   --font-display: var(--font-source-serif);
 }
 
+html {
+  color-scheme: light only;
+  background-color: var(--background);
+}
+
 body {
   background:
-    linear-gradient(180deg, #f3f6f9 0%, var(--background) 42%, #e2e8f0 100%);
+    linear-gradient(180deg, #f8fafc 0%, var(--background) 42%, #e2e8f0 100%);
   color: var(--foreground);
-  font-family: var(--font-source-sans), "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  font-family:
+    var(--font-source-sans),
+    "Noto Sans TC",
+    "PingFang TC",
+    "Microsoft JhengHei",
+    sans-serif;
   min-height: 100vh;
 }
 
 * {
   box-sizing: border-box;
+}
+
+/* 表單控件維持淺色可讀（避免系統深色模式把 input 變暗） */
+input,
+select,
+textarea,
+button {
+  color-scheme: light;
 }
