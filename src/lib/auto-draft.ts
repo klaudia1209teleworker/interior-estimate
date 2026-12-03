@@ -22,32 +22,34 @@ export interface AutoDraftResult {
 }
 
 /**
- * 啟發式可調門檻（依 sample 平面圖微調）。
- * 識別區目標：較大、貼近實際房間／區域（勿碎小方塊；鎖定後才計地板）。
- * 牆：exterior＝主牆（紅）、interior＝一般牆（藍）。
+ * 啟發式可調門檻（依 public/sample-floorplan.pdf 微調，2026-12-03）。
+ * 牆：提高顆粒度（更細、少漏線）；識別區仍宜大、勿碎格；鎖定後才計地板。
+ * 牆語意：exterior＝主牆（紅）、interior＝一般牆（藍）。
  */
 export const HEURISTIC = {
-  /** 降採樣最大邊（加速） */
-  maxSide: 1000,
+  /** 降採樣最大邊（提高以保留細線；sample 約 4× 牆段） */
+  maxSide: 1400,
   /** 邊緣強度百分位（越低抓越多線） */
-  edgePercentile: 0.84,
+  edgePercentile: 0.78,
   /** 邊緣強度下限 */
-  minEdgeMag: 30,
+  minEdgeMag: 20,
   /** 最短牆線：相對短邊比例 */
-  minLineLenRatio: 0.055,
+  minLineLenRatio: 0.028,
   /** 最短牆線：絕對像素下限（降採樣座標） */
-  minLineLenPx: 22,
-  /** 掃描步距 */
-  scanStep: 2,
-  /** 合併共線容差（軸向偏移） */
-  mergeAxisTol: 6,
+  minLineLenPx: 12,
+  /** 掃描步距（1＝逐列／逐行，少漏細線） */
+  scanStep: 1,
+  /** 掃描時允許的邊緣斷點（抗鋸齒／虛線牆） */
+  runGapTol: 2,
+  /** 合併共線容差（軸向偏移；略收以保留近距平行牆） */
+  mergeAxisTol: 5,
   /** 合併共線容差（端點／重疊） */
-  mergeEndTol: 22,
+  mergeEndTol: 16,
   /** 共線延伸銜接間隙 */
-  linkGap: 18,
+  linkGap: 14,
   /** 輸出牆段上限 */
-  maxWalls: 48,
-  /** 輸出區域（綠框）上限：寧少勿碎 */
+  maxWalls: 100,
+  /** 輸出識別區上限：寧少勿碎 */
   maxFloors: 6,
   /** 房間相對圖幅面積下限／上限（拒絕碎小格） */
   minFloorAreaRatio: 0.06,
@@ -60,8 +62,8 @@ export const HEURISTIC = {
   roomEdgeCover: 0.42,
   /** 至少幾條邊達覆蓋門檻 */
   roomMinStrongEdges: 2,
-  /** X／Y 軸線叢集容差（略大＝較少碎格） */
-  clusterTol: 14,
+  /** X／Y 軸線叢集容差（略收配合細牆；區域仍受 maxFloors 限制） */
+  clusterTol: 12,
 } as const;
 
 function luminance(r: number, g: number, b: number): number {
@@ -156,7 +158,7 @@ function lineLen(l: LineCandidate): number {
   return Math.hypot(l.x2 - l.x1, l.y2 - l.y1);
 }
 
-/** 在邊緣圖上掃描水平／垂直長線段 */
+/** 在邊緣圖上掃描水平／垂直長線段（允許短斷點以減少漏線） */
 function extractOrthoLines(
   mag: Float32Array,
   width: number,
@@ -169,11 +171,52 @@ function extractOrthoLines(
     Math.floor(Math.min(width, height) * HEURISTIC.minLineLenRatio),
   );
   const step = HEURISTIC.scanStep;
+  const gapTol = HEURISTIC.runGapTol;
+
+  function flushH(
+    y: number,
+    runStart: number,
+    runEnd: number,
+    runScore: number,
+  ) {
+    const len = runEnd - runStart + 1;
+    if (len >= minLen) {
+      lines.push({
+        x1: runStart,
+        y1: y,
+        x2: runEnd,
+        y2: y,
+        score: runScore / len,
+        orient: "h",
+      });
+    }
+  }
+
+  function flushV(
+    x: number,
+    runStart: number,
+    runEnd: number,
+    runScore: number,
+  ) {
+    const len = runEnd - runStart + 1;
+    if (len >= minLen) {
+      lines.push({
+        x1: x,
+        y1: runStart,
+        x2: x,
+        y2: runEnd,
+        score: runScore / len,
+        orient: "v",
+      });
+    }
+  }
 
   // 水平
   for (let y = 2; y < height - 2; y += step) {
     let runStart = -1;
+    let runEnd = -1;
     let runScore = 0;
+    let gap = 0;
     for (let x = 0; x < width; x++) {
       const v = mag[y * width + x];
       if (v >= threshold) {
@@ -183,41 +226,27 @@ function extractOrthoLines(
         } else {
           runScore += v;
         }
+        runEnd = x;
+        gap = 0;
       } else if (runStart >= 0) {
-        const len = x - runStart;
-        if (len >= minLen) {
-          lines.push({
-            x1: runStart,
-            y1: y,
-            x2: x - 1,
-            y2: y,
-            score: runScore / len,
-            orient: "h",
-          });
+        gap += 1;
+        if (gap > gapTol) {
+          flushH(y, runStart, runEnd, runScore);
+          runStart = -1;
+          runScore = 0;
+          gap = 0;
         }
-        runStart = -1;
-        runScore = 0;
       }
     }
-    if (runStart >= 0) {
-      const len = width - runStart;
-      if (len >= minLen) {
-        lines.push({
-          x1: runStart,
-          y1: y,
-          x2: width - 1,
-          y2: y,
-          score: runScore / len,
-          orient: "h",
-        });
-      }
-    }
+    if (runStart >= 0) flushH(y, runStart, runEnd, runScore);
   }
 
   // 垂直
   for (let x = 2; x < width - 2; x += step) {
     let runStart = -1;
+    let runEnd = -1;
     let runScore = 0;
+    let gap = 0;
     for (let y = 0; y < height; y++) {
       const v = mag[y * width + x];
       if (v >= threshold) {
@@ -227,35 +256,19 @@ function extractOrthoLines(
         } else {
           runScore += v;
         }
+        runEnd = y;
+        gap = 0;
       } else if (runStart >= 0) {
-        const len = y - runStart;
-        if (len >= minLen) {
-          lines.push({
-            x1: x,
-            y1: runStart,
-            x2: x,
-            y2: y - 1,
-            score: runScore / len,
-            orient: "v",
-          });
+        gap += 1;
+        if (gap > gapTol) {
+          flushV(x, runStart, runEnd, runScore);
+          runStart = -1;
+          runScore = 0;
+          gap = 0;
         }
-        runStart = -1;
-        runScore = 0;
       }
     }
-    if (runStart >= 0) {
-      const len = height - runStart;
-      if (len >= minLen) {
-        lines.push({
-          x1: x,
-          y1: runStart,
-          x2: x,
-          y2: height - 1,
-          score: runScore / len,
-          orient: "v",
-        });
-      }
-    }
+    if (runStart >= 0) flushV(x, runStart, runEnd, runScore);
   }
 
   lines.sort((a, b) => b.score * lineLen(b) - a.score * lineLen(a));

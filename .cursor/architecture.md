@@ -1,6 +1,6 @@
 # 架構草案
 
-最後更新：2026-12-03（Asia/Taipei；紫識別區＋鎖定區牆線閉合地板）
+最後更新：2026-12-03（Asia/Taipei；紫識別區＋細顆粒牆線啟發式）
 
 ## 圖面辨識原則（CAD 還原）
 
@@ -8,6 +8,7 @@
 - 輸出：可編輯草稿——牆折線（長度可覆寫）、**紫色識別區域**（`FloorPolygon`）。
 - **方向**：還原牆線與房間／區域；識別區宜大、貼牆；**禁止**以碎小網格當最終區域。
 - 實作：`src/lib/auto-draft.ts` 的 `HEURISTIC`＋`runLocalAutoDraft`；UI「圖面辨識」。
+- **牆線顆粒度**（對照 `public/sample-floorplan.pdf`）：提高 `maxSide`、縮短最短線、`scanStep=1`、`runGapTol` 銜接斷點、提高 `maxWalls`；目標少漏線、更細牆段。識別區仍受 `maxFloors`／面積門檻約束，勿碎格。
 - 牆語意：`exterior`＝主牆（紅）、`interior`＝一般牆（藍）。
 - 識別區顏色：**紫**（未鎖定／草稿）；鎖定後深紫沉底。
 
