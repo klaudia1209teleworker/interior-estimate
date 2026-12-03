@@ -5,13 +5,14 @@
  * UI 按鈕：「圖面辨識」。不上傳、無需 API key。
  *
  * 目標：
- * 1. 紫色識別區＝房間／區域範圍（宜大、貼牆；框僅分組）
+ * 1. 紫色識別區＝圖片辨識區域（宜大、貼牆；鎖定後才作後續辨識範圍）
  * 2. 牆線草稿（紅＝主牆 exterior、藍＝一般牆 interior；長度可覆寫）
- * 3. 未識別者由人工「主牆／一般牆／地板」補線與補長度
+ * 3. 綠框群組由閉合牆線另算（可命名）；地板＝鎖定綠框＋牆線閉合
+ * 4. 未識別者由人工「主牆／一般牆／區域群組」補線
  *
  * 可調參數集中於 HEURISTIC；勿大翻架構。
  */
-import { wallInLockedRegions } from "./area";
+import { isRecognitionFloor, wallInLockedRegions } from "./area";
 import type { FloorPolygon, Point, WallSegment } from "./types";
 import { newId } from "./units";
 
@@ -23,7 +24,8 @@ export interface AutoDraftResult {
 
 /**
  * 啟發式可調門檻（依 public/sample-floorplan.pdf 微調，2026-12-03）。
- * 牆：提高顆粒度（更細、少漏線）；識別區仍宜大、勿碎格；鎖定後才計地板。
+ * 牆：提高顆粒度（更細、少漏線）；紫辨識區宜大、勿碎格。
+ * 綠框群組另由閉合牆線自動產生（見 area.syncRegionGroupsFromWalls）。
  * 牆語意：exterior＝主牆（紅）、interior＝一般牆（藍）。
  */
 export const HEURISTIC = {
@@ -407,7 +409,7 @@ function edgeCoverage(
   return Math.min(1, covered / span);
 }
 
-/** 由正交牆線推較大軸對齊區域綠框（貼牆；拒絕碎小格） */
+/** 由正交牆線推較大軸對齊紫色辨識區（貼牆；拒絕碎小格） */
 function findRoomFloors(
   lines: LineCandidate[],
   width: number,
@@ -506,6 +508,7 @@ function findRoomFloors(
 
   return picked.map((c, i) => ({
     id: newId(),
+    kind: "recognition" as const,
     points: [
       { x: c.minX * invScale, y: c.minY * invScale },
       { x: c.maxX * invScale, y: c.minY * invScale },
@@ -513,11 +516,11 @@ function findRoomFloors(
       { x: c.minX * invScale, y: c.maxY * invScale },
     ] satisfies Point[],
     draft: true,
-    label: `自動區域 ${i + 1}`,
+    label: `辨識區 ${i + 1}`,
   }));
 }
 
-/** 找不到房間時：以牆線緊包圍盒當單一綠框（略微內縮貼牆） */
+/** 找不到房間時：以牆線緊包圍盒當單一紫辨識區（略微內縮貼牆） */
 function fallbackBoundingFloor(
   lines: LineCandidate[],
   width: number,
@@ -548,6 +551,7 @@ function fallbackBoundingFloor(
 
   return {
     id: newId(),
+    kind: "recognition",
     points: [
       { x: minX * invScale, y: minY * invScale },
       { x: maxX * invScale, y: minY * invScale },
@@ -555,7 +559,7 @@ function fallbackBoundingFloor(
       { x: minX * invScale, y: maxY * invScale },
     ],
     draft: true,
-    label: "自動區域草稿",
+    label: "辨識區草稿",
   };
 }
 
@@ -566,8 +570,8 @@ export async function runLocalAutoDraft(
     sourceWidth: number;
     sourceHeight: number;
     /**
-     * 已鎖定綠框（影像座標）。有值時：只在這些區域內還原牆線，
-     * 並以鎖定框作為區域結果（不再另切碎小綠框）。
+     * 已鎖定紫辨識區（影像座標）。有值時：只在這些區域內還原牆線，
+     * 並以鎖定紫框作為辨識區結果（不再另切碎小紫框）。
      */
     lockedRegions?: FloorPolygon[];
   },
@@ -593,7 +597,8 @@ export async function runLocalAutoDraft(
   const merged = mergeAndLink(raw);
 
   const locked = (opts.lockedRegions ?? []).filter(
-    (f) => f.locked && f.points.length >= 3,
+    (f) =>
+      isRecognitionFloor(f) && f.locked && f.points.length >= 3,
   );
 
   let walls: WallSegment[] = merged.map((l, i) => {
@@ -617,13 +622,17 @@ export async function runLocalAutoDraft(
 
   let floors: FloorPolygon[];
   if (locked.length > 0) {
-    // 僅保留落在鎖定區域內的牆線；區域＝使用者鎖定的綠框
+    // 僅保留落在鎖定紫辨識區內的牆線
     walls = walls.filter((w) => wallInLockedRegions(w, locked));
-    floors = locked.map((f) => ({ ...f, locked: true }));
+    floors = locked.map((f) => ({
+      ...f,
+      kind: "recognition" as const,
+      locked: true,
+    }));
     return {
       walls,
       floors,
-      note: `已依 ${locked.length} 個鎖定識別區辨識牆線（${walls.length} 段；紅＝主牆、藍＝一般牆）。鎖定區沉底不可再選；地板面積只認區內牆線閉合。`,
+      note: `已依 ${locked.length} 個鎖定紫辨識區辨識牆線（${walls.length} 段；紅＝主牆、藍＝一般牆）。綠框群組由閉合牆線自動產生，鎖定後才計地板。`,
     };
   }
 
@@ -636,6 +645,6 @@ export async function runLocalAutoDraft(
   return {
     walls,
     floors,
-    note: `圖面辨識產生 ${walls.length} 段牆草稿、${floors.length} 個紫色識別區。請微調後按框上「鎖定」；鎖定後才計區域／地板（牆線閉合）；紅＝主牆、藍＝一般牆。`,
+    note: `圖面辨識產生 ${walls.length} 段牆草稿、${floors.length} 個紫辨識區。請鎖定紫框以限定後續辨識；綠框群組依閉合牆線自動產生，可命名，鎖定後才計地板。`,
   };
 }

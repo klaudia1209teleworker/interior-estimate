@@ -13,12 +13,12 @@ function RegionList({
   if (summary.regions.length === 0) {
     return (
       <p className="text-[11px] text-slate-600">
-        尚無鎖定識別區。請微調紫框後按「鎖定」；地板面積只認區內牆線閉合。
+        尚無鎖定綠框群組。請於「區域群組」命名並鎖定；地板只認鎖定綠框內牆線閉合。
       </p>
     );
   }
   return (
-    <ul className="space-y-1.5 rounded border border-violet-200 bg-violet-50/60 px-2 py-2">
+    <ul className="space-y-1.5 rounded border border-emerald-200 bg-emerald-50/60 px-2 py-2">
       {summary.regions.map((r, i) => (
         <li
           key={r.floorId}
@@ -210,7 +210,7 @@ export function AreaSummaryPanel({
             }
           />
           <Row
-            label="地板（鎖定區牆線閉合）"
+            label="地板（鎖定綠框＋牆線閉合）"
             m2={summary.floorM2}
             ping={summary.floorPing}
             overridden={summary.usedOverrides.floor}
@@ -224,13 +224,13 @@ export function AreaSummaryPanel({
       {summary && !summary.usedOverrides.floor && (
         <div className="space-y-1">
           <h3 className="text-xs font-semibold text-slate-800">
-            鎖定區域地板
+            鎖定綠框群組地板
           </h3>
           <RegionList summary={summary} lengthDecimals={lengthDecimals} />
         </div>
       )}
       <p className="text-[10px] text-slate-500">
-        牆面積＝確認長度×牆高加總。地板＝**鎖定**紫框內牆線閉合成多邊形之面積（框本身不計）；未閉合顯示
+        牆面積＝確認長度×牆高加總。地板＝**鎖定綠框群組**內牆線閉合面積（紫辨識區不計）；未閉合顯示
         —。坪＝m²÷3.305785。
       </p>
     </section>

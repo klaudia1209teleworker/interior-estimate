@@ -14,10 +14,15 @@ import { DrawingMetaPanel } from "@/components/DrawingMetaPanel";
 import { GanttPanel } from "@/components/GanttPanel";
 import { PageLayersPanel } from "@/components/PageLayersPanel";
 import { PaymentPanel } from "@/components/PaymentPanel";
+import { RegionGroupPanel } from "@/components/RegionGroupPanel";
 import { UploadPanel } from "@/components/UploadPanel";
 import { WallListPanel } from "@/components/WallListPanel";
 import { useProjectWorkspace } from "@/hooks/useProjectWorkspace";
-import { resolveMetersPerPixel, stripAlignGuides } from "@/lib/area";
+import {
+  isRecognitionFloor,
+  resolveMetersPerPixel,
+  stripAlignGuides,
+} from "@/lib/area";
 import { runLocalAutoDraft } from "@/lib/auto-draft";
 import {
   describeDrawingMeta,
@@ -46,7 +51,7 @@ const TOOLS: { id: EditorTool; label: string }[] = [
   { id: "scale", label: "比例尺" },
   { id: "exteriorWall", label: "主牆" },
   { id: "interiorWall", label: "一般牆" },
-  { id: "floor", label: "地板" },
+  { id: "floor", label: "區域群組" },
 ];
 
 /** 工具列次要／outline 鈕：白底深字高對比 */
@@ -356,12 +361,14 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
 
     try {
       const img = await loadHtmlImage(pageImageUrl);
-      const lockedRegions = currentAnn.floors.filter((f) => f.locked);
+      const lockedRegions = currentAnn.floors.filter(
+        (f) => isRecognitionFloor(f) && f.locked,
+      );
       if (lockedRegions.length === 0) {
         setAutoMsg("正在辨識圖面區域與牆線…");
       } else {
         setAutoMsg(
-          `正在依 ${lockedRegions.length} 個鎖定識別區辨識牆線…`,
+          `正在依 ${lockedRegions.length} 個鎖定紫辨識區辨識牆線…`,
         );
       }
       const result = await runLocalAutoDraft(img, {
@@ -371,8 +378,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
         lockedRegions,
       });
 
+      // 保留綠框群組與已鎖定／非草稿框；新紫辨識區來自 result
       const keepFloors = currentAnn.floors.filter(
-        (f) => f.locked || !f.draft,
+        (f) => f.locked || !f.draft || !isRecognitionFloor(f),
       );
       await persistAnnotation({
         ...currentAnn,
@@ -383,10 +391,16 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
         floors:
           lockedRegions.length > 0
             ? [
-                ...keepFloors.filter((f) => f.locked),
-                ...keepFloors.filter((f) => !f.locked),
+                ...keepFloors.filter((f) => f.locked && isRecognitionFloor(f)),
+                ...keepFloors.filter((f) => !isRecognitionFloor(f)),
+                ...keepFloors.filter(
+                  (f) => !f.locked && isRecognitionFloor(f),
+                ),
               ]
-            : [...keepFloors, ...result.floors],
+            : [
+                ...keepFloors.filter((f) => !isRecognitionFloor(f)),
+                ...result.floors,
+              ],
         updatedAt: Date.now(),
       });
       setAutoMsg(result.note);
@@ -504,7 +518,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               type="button"
               disabled={autoBusy || !pageImageUrl || !canAnnotate}
               className={TOOLBAR_BTN_ACCENT}
-              title="本機辨識紫色識別區與牆線（不上傳）"
+              title="本機辨識紫辨識區與牆線（不上傳）；綠框由閉合牆線另算"
               onClick={() => void runFloorplanRecognition()}
             >
               {autoBusy ? "辨識中…" : "圖面辨識"}
@@ -722,6 +736,18 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                     void persistAnnotation({
                       ...annotation,
                       walls,
+                      updatedAt: Date.now(),
+                    });
+                  }}
+                />
+                <RegionGroupPanel
+                  annotation={annotation}
+                  disabled={!canAnnotate}
+                  onChange={(floors) => {
+                    if (!annotation || !canAnnotate) return;
+                    void persistAnnotation({
+                      ...annotation,
+                      floors,
                       updatedAt: Date.now(),
                     });
                   }}

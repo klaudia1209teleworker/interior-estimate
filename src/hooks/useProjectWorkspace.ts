@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { computeAreaSummary } from "@/lib/area";
+import { computeAreaSummary, syncRegionGroupsFromWalls } from "@/lib/area";
 import {
   emptyAnnotation,
   getAnnotationByFloorPlan,
@@ -141,8 +141,13 @@ export function useProjectWorkspace(projectId: string) {
   }, [applyPageUrl]);
 
   const persistAnnotation = useCallback(async (next: AnnotationRecord) => {
-    setAnnotation(next);
-    await saveAnnotation(next);
+    const floors = syncRegionGroupsFromWalls(next.floors, next.walls);
+    const synced =
+      floors === next.floors
+        ? next
+        : { ...next, floors, updatedAt: Date.now() };
+    setAnnotation(synced);
+    await saveAnnotation(synced);
   }, []);
 
   const areaSummary: AreaSummary | null =
