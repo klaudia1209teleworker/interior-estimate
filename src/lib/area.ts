@@ -217,12 +217,13 @@ export type FloorHandle =
   | { kind: "vertex"; index: number }
   | { kind: "edge"; index: number };
 
-/** 命中地板頂點或邊中點控制點（影像座標） */
+/** 命中地板頂點或邊中點控制點（影像座標）；已鎖定綠框不可控 */
 export function hitTestFloorHandle(
   floor: FloorPolygon,
   p: Point,
   thresholdPx: number,
 ): FloorHandle | null {
+  if (floor.locked) return null;
   const pts = floor.points;
   if (pts.length < 2) return null;
   let bestVertex: { index: number; dist: number } | null = null;
