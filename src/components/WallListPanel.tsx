@@ -67,7 +67,7 @@ export function WallListPanel({
       </p>
       {metersPerPixel == null && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
-          尚未有比例時僅能手動輸入長度；完成圖面基本資料後可自動推算。
+          尚未有比例時僅能手動輸入長度；完成圖面資料後可自動推算。
         </p>
       )}
       {walls.length === 0 ? (

@@ -47,7 +47,7 @@ import type {
 } from "@/lib/types";
 import { newId } from "@/lib/units";
 
-/** 功能列僅選取；比例尺在「圖面基本資料」、牆／空間用右側 FAB */
+/** 功能列僅選取；比例尺在「圖面資料」、牆／空間用右側 FAB */
 const TOOLS: { id: EditorTool; label: string }[] = [
   { id: "select", label: "選取" },
 ];
@@ -81,7 +81,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   const [layerVisibility, setLayerVisibility] = useState<LayerVisibility>(
     DEFAULT_LAYER_VISIBILITY,
   );
-  /** 預設開「圖面基本資料」以便上傳／填比例 */
+  /** 預設開「圖面資料」以便上傳／填比例 */
   const [tab, setTab] = useState<SideTab>("meta");
   const [autoMsg, setAutoMsg] = useState<string | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);
@@ -275,7 +275,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
 
   function selectTool(next: EditorTool) {
     if (!canAnnotate) {
-      setAutoMsg("請先於右側「圖面基本資料」完成紙幅與繪圖比例");
+      setAutoMsg("請先於右側「圖面資料」完成紙幅與繪圖比例");
       setTab("meta");
       return;
     }
@@ -289,7 +289,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   /** 右側 FAB：新增一段牆於圖心，選取後可拖到定位（單一牆種） */
   function addWallFromPanel() {
     if (!annotation || !canAnnotate) {
-      setAutoMsg("請先完成圖面基本資料後再新增牆線");
+      setAutoMsg("請先完成圖面資料後再新增牆線");
       setTab("meta");
       return;
     }
@@ -322,7 +322,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   /** 右側 FAB：新增綠色空間矩形於圖心，再拖改／命名／鎖定 */
   function addSpaceFromPanel() {
     if (!annotation || !canAnnotate) {
-      setAutoMsg("請先完成圖面基本資料後再新增空間");
+      setAutoMsg("請先完成圖面資料後再新增空間");
       setTab("meta");
       return;
     }
@@ -371,7 +371,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     if (!project) return;
     const meta = metaOverride ?? floorPlan?.drawingMeta;
     if (!isDrawingMetaComplete(meta)) {
-      setAutoMsg("請先完成圖面基本資料後再執行圖面辨識");
+      setAutoMsg("請先完成圖面資料後再執行圖面辨識");
       setTab("meta");
       return;
     }
@@ -497,7 +497,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                   key={t.id}
                   type="button"
                   disabled={locked || pageBusy}
-                  title={locked ? "請先完成圖面基本資料" : undefined}
+                  title={locked ? "請先完成圖面資料" : undefined}
                   className={
                     tool === t.id ? TOOLBAR_BTN_ACTIVE : TOOLBAR_BTN
                   }
@@ -602,7 +602,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
           </div>
           {floorPlan?.pageImageBlob && !metaReady && (
             <p className="shrink-0 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950">
-              已上傳底圖。請先於右側「圖面基本資料」分頁填寫並確認紙幅、繪圖比例與設定值，確認後會自動圖面辨識，亦可手動標註。
+              已上傳底圖。請先於右側「圖面資料」分頁填寫並確認紙幅、繪圖比例與設定值，確認後會自動圖面辨識，亦可手動標註。
             </p>
           )}
           {metaReady && floorPlan?.drawingMeta && (
@@ -682,7 +682,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
           <nav className="flex shrink-0 flex-wrap gap-1 border-b border-slate-200 p-2">
             {(
               [
-                ["meta", "圖面基本資料"],
+                ["meta", "圖面資料"],
                 ["plan", "底圖／面積"],
                 ["work", "施工"],
                 ["budget", "預算"],
@@ -725,7 +725,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                         ...floorPlan,
                         drawingMeta: meta,
                       });
-                      setAutoMsg("圖面基本資料已確認，正在執行圖面辨識…");
+                      setAutoMsg("圖面資料已確認，正在執行圖面辨識…");
                       await runFloorplanRecognition(meta);
                     }}
                     onPatchSettings={async (meta) => {
@@ -901,7 +901,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 title={
                   canAnnotate
                     ? "新增牆線於圖心"
-                    : "請先完成圖面基本資料"
+                    : "請先完成圖面資料"
                 }
                 className="min-w-0 flex-1 rounded border border-slate-800 bg-slate-800 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-40"
                 onClick={() => {
@@ -917,7 +917,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 title={
                   canAnnotate
                     ? "新增空間於圖心"
-                    : "請先完成圖面基本資料"
+                    : "請先完成圖面資料"
                 }
                 className="min-w-0 flex-1 rounded border border-emerald-700 bg-emerald-700 px-2 py-1.5 text-[11px] font-medium text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-40"
                 onClick={() => {

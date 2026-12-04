@@ -56,7 +56,7 @@ export function DrawingMetaPanel({
   return (
     <section className="space-y-3">
       <div className="flex items-start justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-800">圖面基本資料</h2>
+        <h2 className="text-sm font-semibold text-slate-800">圖面資料</h2>
         {complete ? (
           <span className="rounded bg-teal-100 px-1.5 py-0.5 text-[10px] text-teal-700">
             已填

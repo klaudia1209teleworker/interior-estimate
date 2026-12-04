@@ -146,17 +146,17 @@ export function AreaSummaryPanel({
       <h2 className="text-sm font-semibold text-slate-800">面積彙總</h2>
       {scaleSource === "none" && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
-          尚未完成圖面基本資料，面積暫為 0。請先於「圖面基本資料」分頁填紙幅與繪圖比例。
+          尚未完成圖面資料，面積暫為 0。請先於「圖面資料」分頁填紙幅與繪圖比例。
         </p>
       )}
       {scaleSource === "drawingMeta" && (
         <p className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-[11px] text-slate-700">
-          換算來源：紙幅＋繪圖比例（於「圖面基本資料」設定）。
+          換算來源：紙幅＋繪圖比例（於「圖面資料」設定）。
         </p>
       )}
       {scaleSource === "manual" && (
         <div className="rounded border border-sky-200 bg-sky-50 px-2 py-1.5 text-[11px] text-sky-900">
-          換算來源：手動比例尺覆寫（可於「圖面基本資料」清除）
+          換算來源：手動比例尺覆寫（可於「圖面資料」清除）
           {onClearManualScale && (
             <button
               type="button"

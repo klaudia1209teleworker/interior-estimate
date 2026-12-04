@@ -30,7 +30,7 @@ export type PaperSizeId = "A0" | "A1" | "A2" | "A3" | "A4" | "A5" | "custom";
 export type PaperOrientation = "portrait" | "landscape";
 
 /**
- * 圖面基本資料（上傳／選頁後、標註前必填）
+ * 圖面資料（上傳／選頁後、標註前必填）
  * 用紙幅實體尺寸 × 繪圖比例換算實際公尺；手動兩點比例尺可覆寫校正。
  */
 export interface DrawingMeta {
