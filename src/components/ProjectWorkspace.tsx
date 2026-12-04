@@ -38,11 +38,7 @@ import {
   resolveLengthDecimalPlaces,
   resolveScaleSource,
 } from "@/lib/drawing-meta";
-import {
-  getPageAlignment,
-  resolveBasePage,
-  resolveCoordSize,
-} from "@/lib/page-align";
+import { getPageAlignment, resolveCoordSize } from "@/lib/page-align";
 import { PageImageCache } from "@/lib/page-images";
 import { loadHtmlImage } from "@/lib/pdf";
 import type {
@@ -206,22 +202,25 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     });
   }, [floorPlan]);
 
-  // 基準頁變更時，鎖定座標系為該頁尺寸
-  async function ensureBaseCoord(nextPlan: typeof floorPlan, basePage: number) {
-    if (!nextPlan || nextPlan.mimeType !== "application/pdf") return nextPlan;
+  /** 尚無全案共用座標系時，以指定頁尺寸鎖定（不暴露「基準頁」語意） */
+  async function ensureSharedCoord(
+    nextPlan: NonNullable<typeof floorPlan>,
+    pageForSize: number,
+  ) {
+    if (nextPlan.mimeType !== "application/pdf") return nextPlan;
+    if (nextPlan.coordWidth && nextPlan.coordHeight) return nextPlan;
     try {
       const rendered = await pageCacheRef.current.ensure(
-        basePage,
+        pageForSize,
         nextPlan.blob,
       );
       return {
         ...nextPlan,
-        basePage,
         coordWidth: rendered.width,
         coordHeight: rendered.height,
       };
     } catch {
-      return { ...nextPlan, basePage };
+      return nextPlan;
     }
   }
 
@@ -233,29 +232,26 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     setAlignDraft(null);
     try {
       const rendered = await pageCacheRef.current.ensure(page, floorPlan.blob);
-      const basePage = resolveBasePage(floorPlan);
       let next = {
         ...floorPlan,
         page,
         pageImageBlob: rendered.blob,
         pageWidth: rendered.width,
         pageHeight: rendered.height,
-        basePage,
         coordWidth: floorPlan.coordWidth,
         coordHeight: floorPlan.coordHeight,
         overlayPages: [],
       };
-      // 若尚無座標系，以基準頁鎖定
+      // 若尚無全案座標系，以目前頁尺寸鎖定
       if (!next.coordWidth || !next.coordHeight) {
-        const base = await pageCacheRef.current.ensure(basePage, floorPlan.blob);
         next = {
           ...next,
-          coordWidth: base.width,
-          coordHeight: base.height,
+          coordWidth: rendered.width,
+          coordHeight: rendered.height,
         };
       }
       await persistFloorPlan(next);
-      setAutoMsg(`已切換至第 ${page} 頁（標註保留於基準座標系）`);
+      setAutoMsg(`已切換至第 ${page} 頁（空間／牆面標註全案共用）`);
     } catch (e) {
       setAutoMsg(e instanceof Error ? e.message : "換頁失敗");
     } finally {
@@ -264,13 +260,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   }
 
   async function saveFloorPlanWithLayers(next: NonNullable<typeof floorPlan>) {
-    // 若基準頁變更，更新座標系
-    const prevBase = floorPlan ? resolveBasePage(floorPlan) : 1;
-    const nextBase = resolveBasePage(next);
-    let plan = next;
-    if (nextBase !== prevBase || !next.coordWidth || !next.coordHeight) {
-      plan = (await ensureBaseCoord(next, nextBase)) ?? next;
-    }
+    const plan = await ensureSharedCoord(next, next.page || 1);
     await persistFloorPlan(plan);
   }
 
@@ -734,7 +724,6 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                       ).map((p) => (
                         <option key={p} value={p}>
                           第 {p} 頁
-                          {p === resolveBasePage(floorPlan) ? " · 基準" : ""}
                         </option>
                       ))}
                     </select>
@@ -779,7 +768,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               圖面：{describeDrawingMeta(floorPlan.drawingMeta)}
               {scaleSource === "manual" ? " · 目前以手動比例尺覆寫" : ""}
               {floorPlan.mimeType === "application/pdf"
-                ? ` · 底圖第 ${floorPlan.page} 頁 · 基準第 ${resolveBasePage(floorPlan)} 頁`
+                ? ` · 底圖第 ${floorPlan.page} 頁（標註全案共用）`
                 : ""}
             </p>
           )}

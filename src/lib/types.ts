@@ -138,13 +138,12 @@ export interface FloorPlanRecord {
    */
   scale?: ScaleCalibration;
   /**
-   * 標註座標系基準頁（1-based）。換頁只換底圖，標註座標綁此基準尺寸。
-   * 預設第 1 頁；可自選。
+   * @deprecated 舊「基準頁」欄位；UI 已移除。標註改為全案共用座標系（見 coordWidth／Height）。
    */
   basePage?: number;
-  /** 標註座標系寬（px）；由基準頁鎖定，換頁不改 */
+  /** 全案共用標註座標系寬（px）；換頁不改 */
   coordWidth?: number;
-  /** 標註座標系高（px） */
+  /** 全案共用標註座標系高（px） */
   coordHeight?: number;
   /**
    * @deprecated 已移除「疊加顯示其他頁」；相容舊資料，讀寫時應視為空。

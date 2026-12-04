@@ -112,7 +112,7 @@ interface Props {
   /** 目前頁原始像素寬（對齊前） */
   pageNativeWidth: number;
   pageNativeHeight: number;
-  /** 標註座標系（基準頁）寬高 */
+  /** 全案共用標註座標系寬高 */
   imageWidth: number;
   imageHeight: number;
   /** 目前頁對齊 */

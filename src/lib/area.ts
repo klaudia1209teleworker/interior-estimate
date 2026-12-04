@@ -68,7 +68,7 @@ export function metersPerPixel(scale?: ScaleCalibration): number | null {
   return scale.realMeters / px;
 }
 
-/** 手動比例尺優先；否則用紙幅＋繪圖比例（座標系優先用基準頁尺寸） */
+/** 手動比例尺優先；否則用紙幅＋繪圖比例（座標系優先用全案共用尺寸） */
 export function resolveMetersPerPixel(
   plan: Pick<
     FloorPlanRecord,

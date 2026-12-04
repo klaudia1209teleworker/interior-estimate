@@ -1,9 +1,6 @@
 "use client";
 
-import {
-  getPageAlignment,
-  resolveBasePage,
-} from "@/lib/page-align";
+import { getPageAlignment } from "@/lib/page-align";
 import type { FloorPlanRecord, PageAlignment } from "@/lib/types";
 
 interface Props {
@@ -27,17 +24,8 @@ export function PageLayersPanel({
     return null;
   }
 
-  const basePage = resolveBasePage(floorPlan);
   const current = floorPlan.page;
   const draft = alignDraft ?? getPageAlignment(floorPlan, current);
-
-  function setBasePage(page: number) {
-    onSave({
-      ...floorPlan,
-      basePage: page,
-      updatedAt: Date.now(),
-    });
-  }
 
   function lockAlignment() {
     const list = [...(floorPlan.pageAlignments ?? [])];
@@ -56,30 +44,12 @@ export function PageLayersPanel({
 
   return (
     <section className="space-y-2">
-      <h2 className="text-sm font-semibold text-slate-800">多頁基準／對齊</h2>
+      <h2 className="text-sm font-semibold text-slate-800">底圖對齊</h2>
       <p className="text-[11px] leading-relaxed text-slate-600">
-        切換底圖頁請用上方功能列。標註綁基準頁；換頁只換底圖。需要時可微調圖面後鎖定對齊。
+        切換底圖頁請用上方功能列。空間與牆面標註全案共用；換頁只換底圖。需要時可微調圖面後鎖定對齊。
       </p>
 
-      <label className="flex items-center justify-between gap-2 text-xs text-slate-700">
-        <span>基準頁</span>
-        <select
-          className="rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
-          value={basePage}
-          onChange={(e) => setBasePage(Number(e.target.value))}
-        >
-          {Array.from({ length: floorPlan.pageCount }, (_, i) => i + 1).map(
-            (p) => (
-              <option key={p} value={p}>
-                第 {p} 頁{p === 1 ? "（預設）" : ""}
-              </option>
-            ),
-          )}
-        </select>
-      </label>
-
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium text-slate-800">底圖對齊</span>
         <button
           type="button"
           className={`rounded border px-2 py-1 text-[11px] font-medium ${
