@@ -89,7 +89,7 @@ export function WallListPanel({
         )}
       </div>
       <p className="text-[11px] leading-relaxed text-slate-600">
-        牆面積＝長度×牆高。可歸屬空間群組；選牆／選空間會聯動高亮。
+        鎖定後計入彙總且不可拖移／改端點（對齊空間鎖定）。可歸屬空間；選牆／選空間聯動高亮。
       </p>
       {metersPerPixel == null && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
@@ -111,6 +111,7 @@ export function WallListPanel({
               selectedFloorId != null && w.spaceId === selectedFloorId;
             const area =
               confirmed != null ? confirmed * w.heightM : null;
+            const locked = Boolean(w.locked);
             return (
               <li
                 key={w.id}
@@ -121,7 +122,9 @@ export function WallListPanel({
                 className={`rounded-md border px-2 py-2 ${
                   selected || linked
                     ? "border-teal-600 bg-teal-50 ring-1 ring-teal-600/30"
-                    : "border-slate-200 bg-slate-50"
+                    : locked
+                      ? "border-slate-400 bg-slate-100"
+                      : "border-slate-200 bg-slate-50"
                 }`}
               >
                 <button
@@ -133,7 +136,11 @@ export function WallListPanel({
                 >
                   <span className="text-xs font-semibold text-slate-900">
                     <span className="text-slate-700">牆</span> #{index + 1}
-                    {w.draft ? (
+                    {locked ? (
+                      <span className="ml-1 font-normal text-slate-800">
+                        （已鎖定）
+                      </span>
+                    ) : w.draft ? (
                       <span className="ml-1 font-normal text-sky-700">
                         （草稿）
                       </span>
@@ -153,8 +160,9 @@ export function WallListPanel({
                   </label>
                   <select
                     id={`space-${w.id}`}
-                    className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-slate-900"
+                    className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
                     value={w.spaceId ?? ""}
+                    disabled={locked}
                     onFocus={() => onSelectWall(w.id)}
                     onChange={(e) => {
                       const v = e.target.value;
@@ -184,7 +192,8 @@ export function WallListPanel({
                       min={0}
                       step={lengthDecimals === 3 ? "0.001" : "0.01"}
                       inputMode="decimal"
-                      className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 tabular-nums text-slate-900"
+                      disabled={locked}
+                      className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 tabular-nums text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
                       placeholder={
                         scaled != null ? fmt(scaled) : "公尺"
                       }
@@ -216,7 +225,8 @@ export function WallListPanel({
                       type="number"
                       min={0}
                       step="0.1"
-                      className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 tabular-nums text-slate-900"
+                      disabled={locked}
+                      className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 tabular-nums text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
                       value={w.heightM}
                       onFocus={() => onSelectWall(w.id)}
                       onChange={(e) => {
@@ -242,7 +252,7 @@ export function WallListPanel({
                   </span>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {overridden && (
+                  {!locked && overridden && (
                     <button
                       type="button"
                       className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] text-slate-700 hover:bg-slate-100"
@@ -255,11 +265,36 @@ export function WallListPanel({
                   )}
                   <button
                     type="button"
-                    className="rounded border border-rose-300 bg-white px-1.5 py-0.5 text-[10px] text-rose-800 hover:bg-rose-50"
-                    onClick={() => removeWall(w.id)}
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                      locked
+                        ? "border-slate-400 bg-white text-slate-800 hover:bg-slate-50"
+                        : "border-slate-700 bg-slate-800 text-white hover:bg-slate-900"
+                    }`}
+                    title={
+                      locked
+                        ? "解除鎖定後可拖移／改端點；暫不計入彙總"
+                        : "鎖定後計入彙總，不可拖移／改端點"
+                    }
+                    onClick={() =>
+                      patchWall(
+                        w.id,
+                        locked
+                          ? { locked: false }
+                          : { locked: true, draft: false },
+                      )
+                    }
                   >
-                    刪除
+                    {locked ? "解除鎖定" : "鎖定"}
                   </button>
+                  {!locked && (
+                    <button
+                      type="button"
+                      className="rounded border border-rose-300 bg-white px-1.5 py-0.5 text-[10px] text-rose-800 hover:bg-rose-50"
+                      onClick={() => removeWall(w.id)}
+                    >
+                      刪除
+                    </button>
+                  )}
                 </div>
               </li>
             );
@@ -268,7 +303,7 @@ export function WallListPanel({
       )}
       {walls.length > 0 && (
         <p className="text-[10px] text-slate-500">
-          共 {walls.length} 段 · 牆面積＝確認長度×牆高；可依空間群組彙總
+          共 {walls.length} 段 · 鎖定牆才計入彙總（長×高）；可依空間群組查看
         </p>
       )}
     </section>

@@ -163,13 +163,13 @@ export function AreaSummaryPanel({
       )}
       {draftCount > 0 && (
         <div className="flex flex-wrap gap-2 rounded border border-sky-200 bg-sky-50 px-2 py-1.5 text-xs text-sky-900">
-          <span>{draftCount} 筆自動草稿待確認</span>
+          <span>{draftCount} 筆自動草稿待確認（確認牆＝鎖定並計入彙總）</span>
           <button
             type="button"
             className="underline hover:text-sky-950"
             onClick={onConfirmDrafts}
           >
-            全部確認
+            全部確認並鎖定
           </button>
           <button
             type="button"
@@ -255,7 +255,7 @@ export function AreaSummaryPanel({
         </div>
       )}
       <p className="text-[10px] text-slate-500">
-        牆面積＝確認牆長×牆高（可依 spaceId 分組）。地板＝鎖定綠框多邊形（與牆脫鉤）。坪＝m²÷3.305785。
+        牆面積＝鎖定牆長×牆高（可依空間分組；舊確認牆相容）。地板＝鎖定綠框多邊形（與牆脫鉤）。坪＝m²÷3.305785。
       </p>
     </section>
   );

@@ -513,31 +513,40 @@ function paint(
       ctx.lineWidth = (selected ? 2.5 : 1.75) / view.zoom;
       ctx.setLineDash([5 / view.zoom, 4 / view.zoom]);
     } else {
-      // 牆面單一色；聯動高亮用 teal
+      // 牆面單一色；聯動高亮用 teal；鎖定＝實線沉色
+      const locked = Boolean(wall.locked);
       ctx.strokeStyle = selected
         ? "#0f766e"
-        : wall.draft
-          ? "#64748b"
-          : "#334155";
-      ctx.lineWidth = (2.75 + (selected ? 1.5 : 0)) / view.zoom;
-      ctx.setLineDash(wall.draft ? [6 / view.zoom, 4 / view.zoom] : []);
+        : locked
+          ? "#1e293b"
+          : wall.draft
+            ? "#64748b"
+            : "#334155";
+      ctx.lineWidth =
+        (2.75 + (selected ? 1.5 : 0) + (locked ? 0.5 : 0)) / view.zoom;
+      ctx.setLineDash(
+        locked || !wall.draft ? [] : [6 / view.zoom, 4 / view.zoom],
+      );
     }
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.stroke();
     ctx.setLineDash([]);
-    for (const p of wall.points) {
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, (selected ? 4.5 : 3.5) / view.zoom, 0, Math.PI * 2);
-      ctx.fillStyle = selected
-        ? isGuide
-          ? "#c026d3"
-          : "#0f766e"
-        : "#fff";
-      ctx.fill();
-      ctx.strokeStyle = selected ? "#fff" : "#0f172a";
-      ctx.lineWidth = 1 / view.zoom;
-      ctx.stroke();
+    // 鎖定牆不顯示可拖端點（仍可選取高亮）
+    if (!wall.locked || isGuide) {
+      for (const p of wall.points) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, (selected ? 4.5 : 3.5) / view.zoom, 0, Math.PI * 2);
+        ctx.fillStyle = selected
+          ? isGuide
+            ? "#c026d3"
+            : "#0f766e"
+          : "#fff";
+        ctx.fill();
+        ctx.strokeStyle = selected ? "#fff" : "#0f172a";
+        ctx.lineWidth = 1 / view.zoom;
+        ctx.stroke();
+      }
     }
     if (isGuide) continue;
     const len = wallLengthM(wall, metersPerPixel);
@@ -841,6 +850,8 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     function updateWallPoints(id: string, points: Point[]) {
       if (points.length < 2) return;
       const ann = annotationRef.current;
+      const target = ann.walls.find((w) => w.id === id);
+      if (target?.locked) return;
       onAnnotationChange({
         ...ann,
         walls: ann.walls.map((w) => (w.id === id ? { ...w, points } : w)),
@@ -871,7 +882,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     function editWallLength(wallId: string) {
       const ann = annotationRef.current;
       const wall = ann.walls.find((w) => w.id === wallId);
-      if (!wall || wall.alignGuide) return;
+      if (!wall || wall.alignGuide || wall.locked) return;
       const scaled = wallScaledLengthM(wall, metersPerPixel);
       const def =
         wall.lengthOverrideM != null && wall.lengthOverrideM > 0
@@ -1293,6 +1304,8 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
             return;
           }
           if (selectedWallId) {
+            const wall = annotation.walls.find((w) => w.id === selectedWallId);
+            if (wall?.locked) return;
             onAnnotationChange({
               ...annotation,
               walls: annotation.walls.filter((w) => w.id !== selectedWallId),
@@ -1391,10 +1404,14 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           }
         }
 
-        // 1) 已選牆端點
+        // 1) 已選牆端點（鎖定牆不可改端點）
         if (selectedWallId && layerVisibility.walls) {
           const selected = ann.walls.find((w) => w.id === selectedWallId);
-          if (selected && (!selected.alignGuide || showAlignGuides)) {
+          if (
+            selected &&
+            !selected.locked &&
+            (!selected.alignGuide || showAlignGuides)
+          ) {
             const vi = hitTestWallVertex(selected, pt, vertexTol);
             if (vi != null) {
               setSelectedFloorId(null);
@@ -1409,7 +1426,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           }
         }
 
-        // 2) 牆線（優先於框控點；受牆面圖層開關）
+        // 2) 牆線（優先於框控點；受牆面圖層開關；鎖定僅選取不拖移）
         const wallsForHit = ann.walls.filter((w) =>
           w.alignGuide ? showAlignGuides : layerVisibility.walls,
         );
@@ -1419,12 +1436,14 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         if (wallHit) {
           setSelectedFloorId(null);
           onSelectWall(wallHit.id);
-          wallDrag.current = {
-            mode: "move",
-            id: wallHit.id,
-            start: pt,
-            origPoints: wallHit.points.map((p) => ({ ...p })),
-          };
+          if (!wallHit.locked) {
+            wallDrag.current = {
+              mode: "move",
+              id: wallHit.id,
+              start: pt,
+              origPoints: wallHit.points.map((p) => ({ ...p })),
+            };
+          }
           return;
         }
 
@@ -1792,7 +1811,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
               : spacePan
                 ? "平移中：按住 Space 拖曳 · 放開恢復原工具"
                 : tool === "select"
-                  ? "選取：牆可拖／拉端點；綠空間拉頂點、邊中點加點、Alt＋點刪點 · Delete 刪頂點／整塊 · Space＋拖曳平移"
+                  ? "選取：未鎖牆可拖／拉端點；綠空間拉頂點、邊中點加點、Alt＋點刪點 · Delete 刪未鎖項 · Space＋拖曳平移"
                   : tool === "floor"
                     ? "繪空間：逐點點選（≥3）· 點回起點／Enter／雙擊閉合 · Backspace 退點 · Esc 取消"
                     : tool === "interiorWall" || tool === "exteriorWall"

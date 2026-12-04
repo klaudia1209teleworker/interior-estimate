@@ -946,10 +946,31 @@ export function wallsFromSpaceBoundaries(
 }
 
 /**
+ * 牆已「定案」（鎖定或舊資料已確認）：重建／刪空間時保留幾何。
+ * - `locked === true` → 定案
+ * - `locked === false` → 未定案（可重建取代）
+ * - 未設 locked → 相容舊資料：`!draft` 視為定案
+ */
+export function isWallSettled(wall: WallSegment): boolean {
+  if (wall.alignGuide) return true;
+  if (wall.locked === true) return true;
+  if (wall.locked === false) return false;
+  return !wall.draft;
+}
+
+/** 計入牆面積彙總（對齊空間：鎖定才計；舊資料 `!draft` 相容） */
+export function wallCountsForArea(wall: WallSegment): boolean {
+  if (wall.alignGuide) return false;
+  if (wall.locked === true) return true;
+  if (wall.locked === false) return false;
+  return !wall.draft;
+}
+
+/**
  * 合併「依空間建牆」結果：
- * - 保留對齊輔助線與**已確認**牆（`!draft`，含已歸屬 spaceId 者）
- * - 以新草稿取代「有 spaceId 的草稿牆」（跟隨空間邊界重建）
- * - 保留無 spaceId 的草稿牆（罕見；手動多為已確認）
+ * - 保留對齊輔助線與**定案牆**（鎖定／舊確認，含已歸屬 spaceId 者）
+ * - 以新草稿取代「有 spaceId 的未定案牆」（跟隨空間邊界重建）
+ * - 保留無 spaceId 的未定案牆
  * - `generated` 為空時不改動
  */
 export function mergeWallsFromSpaces(
@@ -958,22 +979,29 @@ export function mergeWallsFromSpaces(
 ): WallSegment[] {
   if (generated.length === 0) return existing;
   const keep = existing.filter(
-    (w) => w.alignGuide || !w.draft || !w.spaceId,
+    (w) => w.alignGuide || isWallSettled(w) || !w.spaceId,
   );
   return [...keep, ...generated];
 }
 
 /**
  * 刪除空間時的牆關係：
- * - 草稿且 spaceId 相符 → 刪除（跟隨空間消失）
- * - 已確認且 spaceId 相符 → 清除 spaceId（保留牆線，改為未歸屬）
+ * - 未定案且 spaceId 相符 → 刪除（跟隨空間消失）
+ * - 定案且 spaceId 相符 → 清除 spaceId（保留牆線，改為未歸屬）
  */
 export function wallsAfterSpaceDeleted(
   walls: WallSegment[],
   spaceId: string,
 ): WallSegment[] {
   return walls
-    .filter((w) => !(w.draft && w.spaceId === spaceId && !w.alignGuide))
+    .filter(
+      (w) =>
+        !(
+          w.spaceId === spaceId &&
+          !w.alignGuide &&
+          !isWallSettled(w)
+        ),
+    )
     .map((w) =>
       w.spaceId === spaceId ? { ...w, spaceId: undefined } : w,
     );
@@ -1194,10 +1222,10 @@ export function computeAreaSummary(
   } else if (planOrScale) {
     mPerPx = resolveMetersPerPixel(planOrScale);
   }
-  const walls = (includeDraft
-    ? annotation.walls
-    : annotation.walls.filter((w) => !w.draft)
-  ).filter((w) => !w.alignGuide);
+  const contentWalls = annotation.walls.filter((w) => !w.alignGuide);
+  const walls = includeDraft
+    ? contentWalls
+    : contentWalls.filter((w) => wallCountsForArea(w));
   const floors = includeDraft
     ? annotation.floors
     : annotation.floors.filter((f) => !f.draft);
@@ -1216,6 +1244,7 @@ export function computeAreaSummary(
   // 地板：僅鎖定綠框空間多邊形；與牆線脫鉤；紫辨識區不計
   const regions = computeLockedRegionFloorAreas(floors, walls, mPerPx);
   let floorM2 = regions.reduce((sum, r) => sum + r.areaM2, 0);
+  // 空間群組牆長／面積：與全案相同，僅計入鎖定／確認牆
   const spaceWallGroups = computeSpaceWallGroups(floors, walls, mPerPx);
 
   const o = annotation.overrides ?? {};

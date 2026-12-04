@@ -131,7 +131,7 @@ export function RegionGroupPanel({
                       type="button"
                       disabled={disabled}
                       className="shrink-0 rounded border border-rose-300 bg-white px-1.5 py-0.5 text-[10px] text-rose-800 hover:bg-rose-50 disabled:opacity-50"
-                      title="刪除空間：草稿牆刪除，已確認牆改未歸屬"
+                      title="刪除空間：未定案牆刪除，鎖定／確認牆改未歸屬"
                       onClick={() => onDeleteSpace(g.id)}
                     >
                       刪

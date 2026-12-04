@@ -1036,10 +1036,12 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                     if (!annotation) return;
                     void persistAnnotation({
                       ...annotation,
-                      walls: annotation.walls.map((w) => ({
-                        ...w,
-                        draft: false,
-                      })),
+                      // 確認＝鎖定牆（計入彙總、不可拖移）；對齊空間鎖定語意
+                      walls: annotation.walls.map((w) =>
+                        w.alignGuide
+                          ? { ...w, draft: false }
+                          : { ...w, draft: false, locked: true },
+                      ),
                       floors: annotation.floors.map((f) => ({
                         ...f,
                         draft: false,
@@ -1050,7 +1052,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                     if (!annotation) return;
                     void persistAnnotation({
                       ...annotation,
-                      walls: annotation.walls.filter((w) => !w.draft),
+                      walls: annotation.walls.filter(
+                        (w) => !w.draft || w.locked,
+                      ),
                       floors: annotation.floors.filter((f) => !f.draft),
                     });
                   }}
