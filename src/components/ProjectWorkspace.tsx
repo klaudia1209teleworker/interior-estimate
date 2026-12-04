@@ -153,6 +153,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     ] as const;
   }, [annotation]);
 
+  /** 無空間則不可「依空間建牆」 */
+  const hasSpacesForWalls = flowSteps[1].done;
+
   const activeAlignment: PageAlignment = useMemo(() => {
     if (!floorPlan) return { page: 1, offsetX: 0, offsetY: 0, scale: 1 };
     if (alignMode && alignDraft) return alignDraft;
@@ -482,7 +485,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     );
   }
 
-  /** 步驟 3：依空間邊界建立牆線（亦可「＋牆線」手動） */
+  /** 步驟 3：依空間邊界建立牆線；無空間則不建牆（手動＋牆線仍可用） */
   function buildWallsFromSpaces() {
     if (!annotation || !canAnnotate || !project) {
       setAutoMsg("請先完成圖面資料");
@@ -494,7 +497,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     );
     if (spaces.length === 0) {
       setAutoMsg(
-        "尚無空間。請先「從辨識區產生空間」或「＋空間」手繪（步驟2）",
+        "尚無空間，不建立牆面。請先「從辨識區產生空間」或「＋空間」手繪（步驟2）；或用「＋牆線」手動。",
       );
       setTab("plan");
       return;
@@ -504,7 +507,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       project.defaultWallHeightM,
     );
     if (generated.length === 0) {
-      setAutoMsg("無法從空間邊界建立牆線（邊長過短？）");
+      setAutoMsg(
+        "有空間但無法從邊界建立牆線（邊長過短？）。未新增無對應空間的牆。",
+      );
       return;
     }
     const walls = mergeWallsFromSpaces(annotation.walls, generated);
@@ -909,7 +914,12 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                     </button>
                     <button
                       type="button"
-                      disabled={!canAnnotate}
+                      disabled={!canAnnotate || !hasSpacesForWalls}
+                      title={
+                        hasSpacesForWalls
+                          ? "依空間邊界建牆"
+                          : "尚無空間，不建立牆面"
+                      }
                       className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-white hover:bg-slate-900 disabled:opacity-40"
                       onClick={buildWallsFromSpaces}
                     >
@@ -947,7 +957,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                       updatedAt: Date.now(),
                     });
                   }}
-                  onBuildFromSpaces={buildWallsFromSpaces}
+                  onBuildFromSpaces={
+                    hasSpacesForWalls ? buildWallsFromSpaces : undefined
+                  }
                 />
                 <AreaSummaryPanel
                   summary={areaSummary}

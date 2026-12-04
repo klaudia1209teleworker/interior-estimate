@@ -891,8 +891,9 @@ function wallEndpointsClose(
 
 /**
  * 步驟 3：依空間多邊形邊界建立周圍牆線（單一牆種）。
+ * **沒有空間 → 回傳空陣列，絕不憑空建牆。**
  * 優先用已鎖定空間；若無鎖定則用全部非草稿綠框。
- * 回傳新建牆段（呼叫端決定如何與既有牆合併）。
+ * 回傳新建牆段（呼叫端決定如何與既有牆合併）；手動「＋牆線」不經此函式。
  */
 export function wallsFromSpaceBoundaries(
   floors: FloorPolygon[],
@@ -901,6 +902,8 @@ export function wallsFromSpaceBoundaries(
   const groups = floors.filter(
     (f) => isGroupFloor(f) && !f.draft && f.points.length >= 3,
   );
+  // 硬規則：無對應空間就不建立牆面
+  if (groups.length === 0) return [];
   const locked = groups.filter((f) => f.locked);
   const targets = locked.length > 0 ? locked : groups;
   const walls: WallSegment[] = [];
@@ -942,12 +945,14 @@ export function wallsFromSpaceBoundaries(
 
 /**
  * 合併「依空間建牆」結果：保留對齊輔助線與已確認牆；以新草稿取代舊草稿內容牆。
- * 舊專案已確認牆線不受影響。
+ * `generated` 為空時不改動（無空間不建牆、也不清掉既有牆）。
+ * 舊專案已確認牆線不受影響；手動「＋牆線」確認後會落在 keep。
  */
 export function mergeWallsFromSpaces(
   existing: WallSegment[],
   generated: WallSegment[],
 ): WallSegment[] {
+  if (generated.length === 0) return existing;
   const keep = existing.filter((w) => w.alignGuide || !w.draft);
   return [...keep, ...generated];
 }
