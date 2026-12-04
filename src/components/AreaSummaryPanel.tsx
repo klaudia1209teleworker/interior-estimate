@@ -13,7 +13,7 @@ function RegionList({
   if (summary.regions.length === 0) {
     return (
       <p className="text-[11px] text-slate-600">
-        尚無鎖定空間。請用「＋空間」新增綠框並鎖定；地板只認鎖定綠框內牆線閉合。
+        尚無鎖定空間。請完成步驟2（從辨識產空間或＋空間）並鎖定；地板認鎖定綠框內牆線閉合。
       </p>
     );
   }

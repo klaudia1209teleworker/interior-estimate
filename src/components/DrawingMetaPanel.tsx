@@ -55,10 +55,16 @@ export function DrawingMetaPanel({
       confirmedAt: Date.now(),
     };
     setSaving(true);
-    setMessage(complete ? "正在更新並重新辨識圖面…" : "正在確認並圖面辨識…");
+    setMessage(
+      complete
+        ? "步驟1：正在更新紫識別區…"
+        : "步驟1：確認資料並辨識紫識別區…",
+    );
     try {
       await onSave(next);
-      setMessage(`已確認：${describeDrawingMeta(next)}`);
+      setMessage(
+        `已確認：${describeDrawingMeta(next)}（步驟1 完成；請續步驟2 空間 → 步驟3 牆）`,
+      );
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "儲存或辨識失敗");
     } finally {
@@ -83,7 +89,7 @@ export function DrawingMetaPanel({
 
       {!complete && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
-          請先設定紙幅與繪圖比例，系統會換算實際尺寸；確認後會自動執行圖面辨識（可微調），亦可手動標註。比例相關設定皆在此分頁，不占上方功能列。
+          請先設定紙幅與繪圖比例。確認後只跑步驟1（紫識別區）；空間與牆請在「底圖／面積」分頁接續步驟2、3。比例相關皆在此，不占功能列。
         </p>
       )}
 
@@ -267,11 +273,14 @@ export function DrawingMetaPanel({
         onClick={() => void confirm()}
       >
         {saving || busy
-          ? "辨識中…"
+          ? "步驟1 辨識中…"
           : complete
             ? "更新並重新辨識圖面"
             : "確認並圖面辨識"}
       </button>
+      <p className="text-[10px] text-slate-500">
+        此鈕＝步驟1（只更新紫識別區，不自動產綠框／牆）。
+      </p>
       {message && <p className="text-[11px] text-teal-700">{message}</p>}
     </section>
   );

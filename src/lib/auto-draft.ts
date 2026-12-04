@@ -1,27 +1,26 @@
 /**
- * 圖面辨識（本機演算）：產出紫色識別區與牆線草稿。
- * 不上傳、無需 API key。
+ * 圖面辨識（本機演算）— 三步流程之「步驟 1」：
+ * 只產出紫色識別區（可微調）；不上傳、無需 API key。
  *
- * 兩層語意（Kay 2026-12-04）：
- * 1. 紫框＝圖片識別區（大、少碎）；不寫入綠框空間
- * 2. 牆線＝單一牆色草稿（長度可覆寫）
- * 綠框空間改由使用者「＋空間」手動繪製，不依閉合牆自動產生。
+ * 步驟 2 空間、步驟 3 牆面另由 UI 動作產生（勿在此一次塞綠框＋牆）。
  *
  * 可調參數集中於 HEURISTIC。
  */
-import { isRecognitionFloor, wallInLockedRegions } from "./area";
+import { isRecognitionFloor } from "./area";
 import type { FloorPolygon, Point, WallSegment } from "./types";
 import { newId } from "./units";
 
 export interface AutoDraftResult {
+  /** 步驟 1 固定為空；牆改由「依空間建牆」或「＋牆線」 */
   walls: WallSegment[];
+  /** 僅紫識別區 */
   floors: FloorPolygon[];
   note: string;
 }
 
 /**
  * 啟發式可調門檻。
- * 流程：粗切紫識別區 → 細掃牆線（單一牆）；不產生綠框。
+ * 步驟 1：粗切紫識別區（少而大）；不產生綠框、不產牆。
  */
 export const HEURISTIC = {
   maxSide: 1400,
@@ -542,12 +541,14 @@ function fallbackRecognitionRegion(
 export async function runLocalAutoDraft(
   image: CanvasImageSource,
   opts: {
+    /** 保留參數相容呼叫端；步驟1不產牆 */
     wallHeightM: number;
     sourceWidth: number;
     sourceHeight: number;
     lockedRegions?: FloorPolygon[];
   },
 ): Promise<AutoDraftResult> {
+  void opts.wallHeightM;
   const canvas = document.createElement("canvas");
   canvas.width = opts.sourceWidth;
   canvas.height = opts.sourceHeight;
@@ -572,7 +573,7 @@ export async function runLocalAutoDraft(
     (f) => isRecognitionFloor(f) && f.locked && f.points.length >= 3,
   );
 
-  // 僅紫識別區（不寫綠框空間）
+  // 步驟 1：僅紫識別區（不寫綠框、不產牆）
   let floors: FloorPolygon[];
   if (locked.length > 0) {
     floors = locked.map((f) => ({
@@ -593,31 +594,14 @@ export async function runLocalAutoDraft(
     }
   }
 
-  // 牆線：細掃結果，單一牆種（相容欄位 kind=interior）
-  let walls: WallSegment[] = merged.map((l, i) => ({
-    id: newId(),
-    kind: "interior" as const,
-    points: [
-      { x: l.x1 * inv, y: l.y1 * inv },
-      { x: l.x2 * inv, y: l.y2 * inv },
-    ],
-    heightM: opts.wallHeightM,
-    draft: true,
-    label: `牆 ${i + 1}`,
-  }));
-
-  if (floors.length > 0) {
-    walls = walls.filter((w) => wallInLockedRegions(w, floors));
-  }
-
   const regionNote =
     locked.length > 0
-      ? `已依 ${locked.length} 個鎖定紫識別區`
-      : `產生 ${floors.length} 個紫識別區`;
+      ? `步驟1：保留 ${locked.length} 個鎖定紫識別區`
+      : `步驟1：產生 ${floors.length} 個紫識別區（可微調）`;
 
   return {
-    walls,
+    walls: [],
     floors,
-    note: `${regionNote}、${walls.length} 段牆線草稿。空間（綠）請用右側「＋空間」手繪；鎖定後才計地板。`,
+    note: `${regionNote}。接著步驟2：從辨識區產生空間或「＋空間」手繪；步驟3：依空間建牆或「＋牆線」。`,
   };
 }

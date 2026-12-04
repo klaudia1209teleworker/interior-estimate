@@ -21,9 +21,13 @@ import { UploadPanel } from "@/components/UploadPanel";
 import { WallListPanel } from "@/components/WallListPanel";
 import { useProjectWorkspace } from "@/hooks/useProjectWorkspace";
 import {
+  isGroupFloor,
   isRecognitionFloor,
+  mergeWallsFromSpaces,
   resolveMetersPerPixel,
+  spacesFromRecognition,
   stripAlignGuides,
+  wallsFromSpaceBoundaries,
 } from "@/lib/area";
 import { runLocalAutoDraft } from "@/lib/auto-draft";
 import {
@@ -113,6 +117,40 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       annotation.walls.filter((w) => w.draft && !w.alignGuide).length +
       annotation.floors.filter((f) => f.draft).length
     );
+  }, [annotation]);
+
+  /** 三步流程進度（UI 提示） */
+  const flowSteps = useMemo(() => {
+    const recognitionN =
+      annotation?.floors.filter(
+        (f) => isRecognitionFloor(f) && f.points.length >= 3,
+      ).length ?? 0;
+    const spaceN =
+      annotation?.floors.filter(
+        (f) => isGroupFloor(f) && f.points.length >= 3,
+      ).length ?? 0;
+    const wallN =
+      annotation?.walls.filter((w) => !w.alignGuide).length ?? 0;
+    return [
+      {
+        id: 1,
+        label: "辨識區",
+        done: recognitionN > 0,
+        detail: recognitionN > 0 ? `${recognitionN} 紫` : "未做",
+      },
+      {
+        id: 2,
+        label: "空間",
+        done: spaceN > 0,
+        detail: spaceN > 0 ? `${spaceN} 綠` : "未做",
+      },
+      {
+        id: 3,
+        label: "牆面",
+        done: wallN > 0,
+        detail: wallN > 0 ? `${wallN} 段` : "未做",
+      },
+    ] as const;
   }, [annotation]);
 
   const activeAlignment: PageAlignment = useMemo(() => {
@@ -347,6 +385,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
    * 圖面辨識：僅本機演算（不上傳、無需 API key）。
    * metaOverride：剛確認圖面資料時傳入，避免 state 尚未刷新。
    */
+  /** 步驟 1：僅更新紫識別區；不碰綠框空間與牆線 */
   async function runFloorplanRecognition(metaOverride?: DrawingMeta) {
     if (!project) return;
     const meta = metaOverride ?? floorPlan?.drawingMeta;
@@ -368,66 +407,118 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     }
     if (autoBusyRef.current) return;
 
-    const wallHeightM = project.defaultWallHeightM;
     const width = size.width;
     const height = size.height;
     const currentAnn = annotation;
 
     autoBusyRef.current = true;
     setAutoBusy(true);
-    setAutoMsg("正在辨識圖面區域與牆線…");
+    setAutoMsg("步驟1：正在辨識紫識別區…");
 
     try {
       const img = await loadHtmlImage(imageUrl);
       const lockedRegions = currentAnn.floors.filter(
         (f) => isRecognitionFloor(f) && f.locked,
       );
-      if (lockedRegions.length === 0) {
-        setAutoMsg("正在辨識圖面區域與牆線…");
-      } else {
-        setAutoMsg(
-          `正在依 ${lockedRegions.length} 個鎖定紫辨識區辨識牆線…`,
-        );
-      }
       const result = await runLocalAutoDraft(img, {
-        wallHeightM,
+        wallHeightM: project.defaultWallHeightM,
         sourceWidth: width,
         sourceHeight: height,
         lockedRegions,
       });
 
-      // 保留綠框群組與已鎖定／非草稿框；新紫辨識區來自 result
-      const keepFloors = currentAnn.floors.filter(
-        (f) => f.locked || !f.draft || !isRecognitionFloor(f),
+      // 保留全部綠框空間與既有牆；只替換未鎖定的紫識別區草稿
+      const keepSpaces = currentAnn.floors.filter((f) => isGroupFloor(f));
+      const keepLockedRecognition = currentAnn.floors.filter(
+        (f) => isRecognitionFloor(f) && f.locked,
       );
       await persistAnnotation({
         ...currentAnn,
-        walls: [
-          ...currentAnn.walls.filter((w) => !w.draft || w.alignGuide),
-          ...result.walls,
-        ],
+        // 步驟1不改牆（舊專案牆線原樣保留）
+        walls: currentAnn.walls,
         floors:
           lockedRegions.length > 0
-            ? [
-                ...keepFloors.filter((f) => f.locked && isRecognitionFloor(f)),
-                ...keepFloors.filter((f) => !isRecognitionFloor(f)),
-                ...keepFloors.filter(
-                  (f) => !f.locked && isRecognitionFloor(f),
-                ),
-              ]
-            : [
-                ...keepFloors.filter((f) => !isRecognitionFloor(f)),
-                ...result.floors,
-              ],
+            ? [...keepLockedRecognition, ...keepSpaces]
+            : [...keepSpaces, ...result.floors],
         updatedAt: Date.now(),
       });
       setAutoMsg(result.note);
+      setTab("plan");
     } catch (e) {
       setAutoMsg(e instanceof Error ? e.message : "圖面辨識失敗");
     } finally {
       autoBusyRef.current = false;
       setAutoBusy(false);
     }
+  }
+
+  /** 步驟 2：由紫識別區產生綠框空間（亦可「＋空間」手繪） */
+  function createSpacesFromRecognitionRegions() {
+    if (!annotation || !canAnnotate) {
+      setAutoMsg("請先完成圖面資料");
+      setTab("meta");
+      return;
+    }
+    const recognitionCount = annotation.floors.filter(
+      (f) => isRecognitionFloor(f) && f.points.length >= 3,
+    ).length;
+    if (recognitionCount === 0) {
+      setAutoMsg("尚無紫識別區。請先執行「圖面辨識／更新並重新辨識圖面」（步驟1）");
+      setTab("meta");
+      return;
+    }
+    const { floors, added } = spacesFromRecognition(annotation.floors);
+    void persistAnnotation({
+      ...annotation,
+      floors,
+      updatedAt: Date.now(),
+    });
+    setTool("select");
+    setTab("plan");
+    setAutoMsg(
+      added > 0
+        ? `步驟2：已從辨識區產生 ${added} 個空間（綠）。可微調／命名／鎖定，或再「＋空間」手繪。`
+        : "步驟2：沒有可產生的空間（可能辨識區為空）",
+    );
+  }
+
+  /** 步驟 3：依空間邊界建立牆線（亦可「＋牆線」手動） */
+  function buildWallsFromSpaces() {
+    if (!annotation || !canAnnotate || !project) {
+      setAutoMsg("請先完成圖面資料");
+      setTab("meta");
+      return;
+    }
+    const spaces = annotation.floors.filter(
+      (f) => isGroupFloor(f) && !f.draft && f.points.length >= 3,
+    );
+    if (spaces.length === 0) {
+      setAutoMsg(
+        "尚無空間。請先「從辨識區產生空間」或「＋空間」手繪（步驟2）",
+      );
+      setTab("plan");
+      return;
+    }
+    const generated = wallsFromSpaceBoundaries(
+      annotation.floors,
+      project.defaultWallHeightM,
+    );
+    if (generated.length === 0) {
+      setAutoMsg("無法從空間邊界建立牆線（邊長過短？）");
+      return;
+    }
+    const walls = mergeWallsFromSpaces(annotation.walls, generated);
+    void persistAnnotation({
+      ...annotation,
+      walls,
+      updatedAt: Date.now(),
+    });
+    setTool("select");
+    setTab("plan");
+    const lockedN = spaces.filter((s) => s.locked).length;
+    setAutoMsg(
+      `步驟3：已依${lockedN > 0 ? "鎖定" : ""}空間邊界建立 ${generated.length} 段牆線草稿（已確認牆保留）。可再「＋牆線」補線。`,
+    );
   }
 
   return (
@@ -569,7 +660,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               type="button"
               disabled={autoBusy || !pageImageUrl || !canAnnotate}
               className={TOOLBAR_BTN_ACCENT}
-              title="本機辨識紫辨識區與牆線（不上傳）；空間請用＋空間"
+              title="步驟1：本機只辨識紫識別區（不上傳）；不自動產空間／牆"
               onClick={() => void runFloorplanRecognition()}
             >
               {autoBusy ? "辨識中…" : "圖面辨識"}
@@ -584,7 +675,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
           </div>
           {floorPlan?.pageImageBlob && !metaReady && (
             <p className="shrink-0 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-950">
-              已上傳底圖。請先於右側「圖面資料」分頁填寫並確認紙幅、繪圖比例與設定值，確認後會自動圖面辨識，亦可手動標註。
+              已上傳底圖。請先於右側「圖面資料」確認紙幅與比例（步驟1 紫識別區）；再於「底圖／面積」做步驟2 空間、步驟3 牆。
             </p>
           )}
           {metaReady && floorPlan?.drawingMeta && (
@@ -710,7 +801,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                         ...floorPlan,
                         drawingMeta: meta,
                       });
-                      setAutoMsg("圖面資料已確認，正在執行圖面辨識…");
+                      setAutoMsg("步驟1：正在辨識紫識別區…");
                       await runFloorplanRecognition(meta);
                     }}
                     onPatchSettings={async (meta) => {
@@ -775,6 +866,70 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                     onChangePage={(page) => void changePage(page)}
                   />
                 )}
+                <section className="space-y-2 rounded border border-slate-200 bg-slate-50 px-2 py-2">
+                  <h2 className="text-sm font-semibold text-slate-800">
+                    圖面流程（三步）
+                  </h2>
+                  <ol className="flex flex-wrap gap-1.5">
+                    {flowSteps.map((s) => (
+                      <li
+                        key={s.id}
+                        className={`rounded border px-2 py-1 text-[10px] font-medium ${
+                          s.done
+                            ? "border-teal-600 bg-teal-50 text-teal-900"
+                            : "border-slate-300 bg-white text-slate-600"
+                        }`}
+                      >
+                        {s.id}. {s.label}
+                        <span className="ml-1 font-normal opacity-80">
+                          {s.detail}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                  <p className="text-[10px] leading-relaxed text-slate-600">
+                    ①「更新並重新辨識／圖面辨識」只產紫框。②從辨識產空間或＋空間手繪。③依空間建牆或＋牆線。
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!canAnnotate || autoBusy}
+                      className="rounded border border-violet-600 bg-violet-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-violet-700 disabled:opacity-40"
+                      onClick={() => void runFloorplanRecognition()}
+                    >
+                      1·辨識區
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canAnnotate}
+                      className="rounded border border-emerald-600 bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-40"
+                      onClick={createSpacesFromRecognitionRegions}
+                    >
+                      2·從辨識產空間
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canAnnotate}
+                      className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-white hover:bg-slate-900 disabled:opacity-40"
+                      onClick={buildWallsFromSpaces}
+                    >
+                      3·依空間建牆
+                    </button>
+                  </div>
+                </section>
+                <RegionGroupPanel
+                  annotation={annotation}
+                  disabled={!canAnnotate}
+                  onChange={(floors) => {
+                    if (!annotation || !canAnnotate) return;
+                    void persistAnnotation({
+                      ...annotation,
+                      floors,
+                      updatedAt: Date.now(),
+                    });
+                  }}
+                  onCreateFromRecognition={createSpacesFromRecognitionRegions}
+                />
                 <WallListPanel
                   annotation={annotation}
                   metersPerPixel={metersPerPixel}
@@ -792,18 +947,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                       updatedAt: Date.now(),
                     });
                   }}
-                />
-                <RegionGroupPanel
-                  annotation={annotation}
-                  disabled={!canAnnotate}
-                  onChange={(floors) => {
-                    if (!annotation || !canAnnotate) return;
-                    void persistAnnotation({
-                      ...annotation,
-                      floors,
-                      updatedAt: Date.now(),
-                    });
-                  }}
+                  onBuildFromSpaces={buildWallsFromSpaces}
                 />
                 <AreaSummaryPanel
                   summary={areaSummary}
@@ -877,7 +1021,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
           {/* ＋牆線／＋空間：懸浮於右側欄底部（不隨分頁內容捲走） */}
           <div className="shrink-0 border-t border-slate-200 bg-white/95 p-2 shadow-[0_-6px_16px_rgba(15,23,42,0.06)] backdrop-blur-sm">
             <p className="mb-1.5 text-[10px] text-slate-500">
-              ＋牆線於圖心；＋空間為圖上逐點繪多邊形（鎖定後計地板）
+              手動備援：＋空間（步驟2）逐點繪製；＋牆線（步驟3）於圖心
             </p>
             <div className="flex flex-wrap gap-1.5">
               <button

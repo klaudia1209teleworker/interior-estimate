@@ -16,6 +16,8 @@ interface Props {
   lengthDecimals?: 2 | 3;
   onSelectWall: (id: string | null) => void;
   onWallsChange: (walls: WallSegment[]) => void;
+  /** 步驟3：依空間邊界建牆 */
+  onBuildFromSpaces?: () => void;
 }
 
 export function WallListPanel({
@@ -25,6 +27,7 @@ export function WallListPanel({
   lengthDecimals = 2,
   onSelectWall,
   onWallsChange,
+  onBuildFromSpaces,
 }: Props) {
   const fmt = (n: number) => formatM2(n, lengthDecimals);
   const itemRefs = useRef<Map<string, HTMLLIElement>>(new Map());
@@ -61,9 +64,20 @@ export function WallListPanel({
 
   return (
     <section className="space-y-2">
-      <h2 className="text-sm font-semibold text-slate-800">牆段長度</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-slate-800">牆段長度</h2>
+        {onBuildFromSpaces && (
+          <button
+            type="button"
+            className="shrink-0 rounded border border-slate-700 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-900 hover:bg-slate-100"
+            onClick={onBuildFromSpaces}
+          >
+            依空間建牆
+          </button>
+        )}
+      </div>
       <p className="text-[11px] leading-relaxed text-slate-600">
-        圖上點選會同步選中此處。牆面為單一類型；新增請用右側底部「＋牆線」。
+        步驟3：依空間邊界自動建牆（單一類型），或「＋牆線」手動。圖上點選會同步此處。
       </p>
       {metersPerPixel == null && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
@@ -72,7 +86,7 @@ export function WallListPanel({
       )}
       {walls.length === 0 ? (
         <p className="text-xs text-slate-600">
-          尚無牆段。請用右側底部「＋牆線」新增。
+          尚無牆段。請「依空間建牆」或「＋牆線」。
         </p>
       ) : (
         <ul className="space-y-2">
