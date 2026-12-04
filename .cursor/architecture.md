@@ -1,18 +1,19 @@
 # 架構草案
 
-最後更新：2026-12-04（Asia/Taipei；牆可鎖定）
+最後更新：2026-12-04（Asia/Taipei；啟發式房間尺度）
 
 ## 圖面三步流程
 
 | 步驟 | 產出 | 觸發 | 實作 |
 |------|------|------|------|
-| 1 辨識區 | 紫 `kind=recognition` | 「更新並重新辨識圖面」／工具列「圖面辨識」 | `runLocalAutoDraft`（只回 floors，walls=[]） |
-| 2 空間 | 綠 `kind=group` | 「從辨識區產生」或「＋空間」逐點繪 | `spacesFromRecognition`／Canvas `floor` 工具 |
+| 1 辨識區 | 紫 `kind=recognition` | 「更新並重新辨識圖面」／工具列「圖面辨識」 | `runLocalAutoDraft`（房間尺度；可依綠框校準；walls=[]） |
+| 2 空間 | 綠 `kind=group` | 「從辨識區產生」或「＋空間」逐點繪 | `runLocalSpacesFromRecognition`（區內切房間）／`spacesFromRecognition` 合併／Canvas `floor` |
 | 3 牆面 | 單一牆種＋`spaceId` | 「依空間建牆」或「＋牆線」 | `wallsFromSpaceBoundaries`＋`mergeWallsFromSpaces` |
 
-- 步驟1 **不**改綠框、**不**改牆。
-- 步驟3：**沒有空間就不建牆**；建牆寫入 `WallSegment.spaceId`；**對全部空間**建／補牆（不因已有鎖定空間而跳過新空間）；與定案牆端點去重，不疊草稿。
-- 手動「＋牆線」可歸屬目前選取空間，或於列表改 `spaceId`。
+- 步驟1 **不**改綠框、**不**改牆；啟發式本機、不上傳。
+- 已標綠框可作尺度對照（`referenceSpaces`）：壓過大誤區、減碎塊。
+- 步驟3：**沒有空間就不建牆**；建牆寫入 `WallSegment.spaceId`；**對全部空間**建／補牆；與定案牆端點去重。
+- 手動「＋牆線」／「＋空間」流程不變。
 
 ## 牆 ↔ 空間關係
 

@@ -30,7 +30,10 @@ import {
   wallsAfterSpaceDeleted,
   wallsFromSpaceBoundaries,
 } from "@/lib/area";
-import { runLocalAutoDraft } from "@/lib/auto-draft";
+import {
+  runLocalAutoDraft,
+  runLocalSpacesFromRecognition,
+} from "@/lib/auto-draft";
 import {
   describeDrawingMeta,
   isDrawingMetaComplete,
@@ -47,6 +50,7 @@ import { loadHtmlImage } from "@/lib/pdf";
 import type {
   DrawingMeta,
   EditorTool,
+  FloorPolygon,
   PageAlignment,
 } from "@/lib/types";
 import { newId } from "@/lib/units";
@@ -456,11 +460,15 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       const lockedRegions = currentAnn.floors.filter(
         (f) => isRecognitionFloor(f) && f.locked,
       );
+      const referenceSpaces = currentAnn.floors.filter(
+        (f) => isGroupFloor(f) && f.points.length >= 3,
+      );
       const result = await runLocalAutoDraft(img, {
         wallHeightM: project.defaultWallHeightM,
         sourceWidth: width,
         sourceHeight: height,
         lockedRegions,
+        referenceSpaces,
       });
 
       // 保留全部綠框空間與既有牆；只替換未鎖定的紫識別區草稿
@@ -488,22 +496,61 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     }
   }
 
-  /** 步驟 2：由紫識別區產生綠框空間（亦可「＋空間」手繪） */
-  function createSpacesFromRecognitionRegions() {
+  /** 步驟 2：由紫識別區產生綠框空間（亦可「＋空間」手繪）；啟發式貼合已標綠框尺度 */
+  async function createSpacesFromRecognitionRegions() {
     if (!annotation || !canAnnotate) {
       setAutoMsg("請先完成圖面資料");
       setTab("meta");
       return;
     }
-    const recognitionCount = annotation.floors.filter(
+    const recognition = annotation.floors.filter(
       (f) => isRecognitionFloor(f) && f.points.length >= 3,
-    ).length;
-    if (recognitionCount === 0) {
+    );
+    if (recognition.length === 0) {
       setAutoMsg("尚無紫識別區。請先執行「圖面辨識／更新並重新辨識圖面」（步驟1）");
       setTab("meta");
       return;
     }
-    const { floors, added } = spacesFromRecognition(annotation.floors);
+    if (autoBusyRef.current) return;
+
+    const size = floorPlan ? resolveCoordSize(floorPlan) : null;
+    const imageUrl = pageImageUrlRef.current ?? pageImageUrl;
+    const referenceSpaces = annotation.floors.filter(
+      (f) => isGroupFloor(f) && f.points.length >= 3,
+    );
+
+    let freshSpaces: FloorPolygon[] | undefined;
+    let note: string | undefined;
+    if (imageUrl && size) {
+      autoBusyRef.current = true;
+      setAutoBusy(true);
+      setAutoMsg("步驟2：正在依識別區切分空間…");
+      try {
+        const img = await loadHtmlImage(imageUrl);
+        const result = await runLocalSpacesFromRecognition(img, {
+          sourceWidth: size.width,
+          sourceHeight: size.height,
+          recognition,
+          referenceSpaces,
+        });
+        if (result.spaces.length > 0) {
+          freshSpaces = result.spaces;
+          note = result.note;
+        }
+      } catch (e) {
+        setAutoMsg(
+          e instanceof Error ? e.message : "從辨識產空間失敗，改用識別區對應",
+        );
+      } finally {
+        autoBusyRef.current = false;
+        setAutoBusy(false);
+      }
+    }
+
+    const { floors, added } = spacesFromRecognition(
+      annotation.floors,
+      freshSpaces,
+    );
     void persistAnnotation({
       ...annotation,
       floors,
@@ -513,7 +560,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     setTab("plan");
     setAutoMsg(
       added > 0
-        ? `步驟2：已從辨識區產生 ${added} 個空間（綠）。可微調／命名／鎖定，或再「＋空間」手繪。`
+        ? `${note ?? `步驟2：已從辨識區產生 ${added} 個空間（綠）`}。可微調／命名／鎖定，或再「＋空間」手繪。`
         : "步驟2：沒有可產生的空間（可能辨識區為空）",
     );
   }
