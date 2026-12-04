@@ -1,9 +1,7 @@
 "use client";
 
 import {
-  clearPageAlignment,
   getPageAlignment,
-  isAlignmentLocked,
   resolveBasePage,
 } from "@/lib/page-align";
 import type { FloorPlanRecord, PageAlignment } from "@/lib/types";
@@ -31,7 +29,6 @@ export function PageLayersPanel({
 
   const basePage = resolveBasePage(floorPlan);
   const current = floorPlan.page;
-  const locked = isAlignmentLocked(floorPlan, current);
   const draft = alignDraft ?? getPageAlignment(floorPlan, current);
 
   function setBasePage(page: number) {
@@ -57,20 +54,11 @@ export function PageLayersPanel({
     onAlignModeChange(false);
   }
 
-  function resetAlignment() {
-    onSave({
-      ...floorPlan,
-      pageAlignments: clearPageAlignment(floorPlan, current),
-    });
-    onAlignDraftChange({ page: current, offsetX: 0, offsetY: 0, scale: 1 });
-    onAlignModeChange(false);
-  }
-
   return (
     <section className="space-y-2">
       <h2 className="text-sm font-semibold text-slate-800">多頁基準／對齊</h2>
       <p className="text-[11px] leading-relaxed text-slate-600">
-        切換底圖頁請用上方功能列。標註綁基準頁座標系；換頁只換底圖。非基準頁可微調對齊後鎖定。
+        切換底圖頁請用上方功能列。標註綁基準頁；換頁只換底圖。需要時可微調圖面後鎖定對齊。
       </p>
 
       <label className="flex items-center justify-between gap-2 text-xs text-slate-700">
@@ -90,59 +78,34 @@ export function PageLayersPanel({
         </select>
       </label>
 
-      <div className="space-y-1.5 rounded border border-slate-200 bg-white px-2 py-2">
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-700">
-          <span className="font-medium text-slate-900">
-            底圖對齊（第 {current} 頁）
-          </span>
-          {locked ? (
-            <span className="text-teal-700">已鎖定</span>
-          ) : (
-            <span className="text-slate-500">原點對齊</span>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className={`rounded border px-2 py-1 text-[11px] font-medium ${
-              alignMode
-                ? "border-teal-700 bg-teal-700 text-white"
-                : "border-slate-300 bg-white text-slate-900 hover:bg-slate-100"
-            }`}
-            onClick={() => {
-              if (!alignMode) {
-                onAlignDraftChange(getPageAlignment(floorPlan, current));
-                onAlignModeChange(true);
-              } else {
-                onAlignModeChange(false);
-              }
-            }}
-          >
-            {alignMode ? "取消微調" : "微調對齊"}
-          </button>
-          <button
-            type="button"
-            className="rounded border border-teal-700 bg-teal-50 px-2 py-1 text-[11px] font-medium text-teal-950 hover:bg-teal-100 disabled:opacity-40"
-            disabled={!alignMode}
-            onClick={lockAlignment}
-          >
-            鎖定對齊
-          </button>
-          <button
-            type="button"
-            className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100"
-            onClick={resetAlignment}
-          >
-            重設為原點
-          </button>
-        </div>
-        {alignMode && (
-          <p className="text-[10px] text-slate-600">
-            拖曳平移底圖、滾輪縮放；內容標註固定在基準座標系。偏移{" "}
-            {draft.offsetX.toFixed(0)},{draft.offsetY.toFixed(0)} · 縮放{" "}
-            {draft.scale.toFixed(2)}
-          </p>
-        )}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-slate-800">底圖對齊</span>
+        <button
+          type="button"
+          className={`rounded border px-2 py-1 text-[11px] font-medium ${
+            alignMode
+              ? "border-teal-700 bg-teal-700 text-white"
+              : "border-slate-300 bg-white text-slate-900 hover:bg-slate-100"
+          }`}
+          onClick={() => {
+            if (!alignMode) {
+              onAlignDraftChange(getPageAlignment(floorPlan, current));
+              onAlignModeChange(true);
+            } else {
+              onAlignModeChange(false);
+            }
+          }}
+        >
+          微調圖面
+        </button>
+        <button
+          type="button"
+          className="rounded border border-teal-700 bg-teal-50 px-2 py-1 text-[11px] font-medium text-teal-950 hover:bg-teal-100 disabled:opacity-40"
+          disabled={!alignMode}
+          onClick={lockAlignment}
+        >
+          鎖定對齊
+        </button>
       </div>
     </section>
   );
