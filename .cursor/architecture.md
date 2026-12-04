@@ -43,6 +43,7 @@
 
 - 功能列僅「選取」；右側三步進度＋FAB
 - Space＋拖曳平移；persist meta 不得 revoke 底圖 object URL
+- 鍵盤 Delete／Backspace 刪選取空間／牆：**僅在非輸入焦點**；右側名稱／數值清空只改欄位，須按「刪」才刪除
 
 ## 技術棧
 

@@ -38,6 +38,18 @@ import type {
 } from "@/lib/types";
 import { newId } from "@/lib/units";
 
+/** 右側／表單輸入中：勿攔截 Backspace／Delete／Enter／Space 等快捷鍵 */
+function isTypingTarget(t: EventTarget | null): boolean {
+  if (!(t instanceof HTMLElement)) return false;
+  const tag = t.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    t.isContentEditable
+  );
+}
+
 type FloorDrag =
   | {
       mode: "move";
@@ -770,16 +782,6 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
 
     // Space 按住＝臨時平移；放開恢復原工具（不改 tool state）
     useEffect(() => {
-      function isTypingTarget(t: EventTarget | null): boolean {
-        if (!(t instanceof HTMLElement)) return false;
-        const tag = t.tagName;
-        return (
-          tag === "INPUT" ||
-          tag === "TEXTAREA" ||
-          tag === "SELECT" ||
-          t.isContentEditable
-        );
-      }
       const onKeyDown = (ev: KeyboardEvent) => {
         if (ev.code !== "Space" && ev.key !== " ") return;
         if (isTypingTarget(ev.target)) return;
@@ -1219,6 +1221,9 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
 
     useEffect(() => {
       const onKey = (ev: KeyboardEvent) => {
+        // 右側名稱／數值欄位編輯中：清空文字只改欄位，絕不刪空間／牆
+        if (isTypingTarget(ev.target)) return;
+
         if (ev.key === "Escape") {
           setDraftPoints([]);
           setScaleDraft(null);

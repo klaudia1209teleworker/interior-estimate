@@ -82,9 +82,10 @@ export function RegionGroupPanel({
                 <div className="flex items-center gap-2">
                   <input
                     className="min-w-0 flex-1 rounded border border-emerald-200 bg-white px-1.5 py-0.5 text-xs text-slate-900"
-                    value={g.label ?? `空間 ${i + 1}`}
+                    value={g.label ?? ""}
+                    placeholder={`空間 ${i + 1}`}
                     disabled={disabled || g.locked}
-                    title={g.locked ? "已鎖定，無法改名" : "空間名稱"}
+                    title={g.locked ? "已鎖定，無法改名" : "空間名稱（可空；清空不會刪除）"}
                     onFocus={() => onSelectFloor?.(g.id)}
                     onChange={(e) => {
                       const label = e.target.value;
