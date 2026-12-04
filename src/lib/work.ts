@@ -16,13 +16,43 @@ export const AREA_LINK_LABELS: Record<WorkAreaLink, string> = {
   none: "固定數量",
 };
 
+export type WorkSpaceOption = {
+  id: string;
+  label: string;
+  locked?: boolean;
+};
+
+/** 依空間取地板（鎖定區）或牆群組面積；無 spaceId 則全案 */
+export function workLinkedAreaM2(
+  item: WorkItem,
+  summary: AreaSummary | null,
+): number {
+  if (!summary || item.areaLink === "none") return 0;
+  const linkWall =
+    item.areaLink === "interiorWall" || item.areaLink === "exteriorWall";
+  if (item.spaceId) {
+    if (item.areaLink === "floor") {
+      const region = summary.regions.find((r) => r.floorId === item.spaceId);
+      return region?.areaM2 ?? 0;
+    }
+    if (linkWall) {
+      const group = summary.spaceWallGroups.find(
+        (g) => g.spaceId === item.spaceId,
+      );
+      return group?.wallM2 ?? 0;
+    }
+    return 0;
+  }
+  return Math.max(0, areaByKind(summary, item.areaLink));
+}
+
 export function workQuantity(
   item: WorkItem,
   summary: AreaSummary | null,
 ): number {
   if (item.quantityOverride != null) return Math.max(0, item.quantityOverride);
   if (!summary || item.areaLink === "none") return 0;
-  return Math.max(0, areaByKind(summary, item.areaLink));
+  return Math.max(0, workLinkedAreaM2(item, summary));
 }
 
 export function workQuantitySource(
@@ -38,6 +68,28 @@ export function workUnitLabel(item: WorkItem): string {
     return item.areaLink === "none" ? "式" : "m²（覆寫）";
   }
   return "m²";
+}
+
+/** 預算／UI 用來源文案（可帶空間名） */
+export function workAreaSourceLabel(
+  item: WorkItem,
+  spaces?: WorkSpaceOption[],
+): string {
+  if (item.quantityOverride != null) return "固定數量（覆寫）";
+  if (item.areaLink === "none") return AREA_LINK_LABELS.none;
+  const kindLabel =
+    item.areaLink === "floor"
+      ? "地板"
+      : "牆面";
+  if (!item.spaceId) {
+    return `全案${AREA_LINK_LABELS[item.areaLink]}`;
+  }
+  const space = spaces?.find((s) => s.id === item.spaceId);
+  const name = space?.label?.trim() || "（已刪空間）";
+  if (item.areaLink === "floor" && space && !space.locked) {
+    return `${name} · 地板（未鎖定＝0）`;
+  }
+  return `${name} · ${kindLabel}`;
 }
 
 export function workSubtotal(
@@ -58,18 +110,15 @@ export interface BudgetRow {
 export function buildBudgetRows(
   project: ProjectRecord,
   summary: AreaSummary | null,
+  spaces?: WorkSpaceOption[],
 ): BudgetRow[] {
   return project.workItems.map((item) => {
     const qty = workQuantity(item, summary);
-    const source =
-      item.quantityOverride != null
-        ? "固定數量（覆寫）"
-        : AREA_LINK_LABELS[item.areaLink];
     return {
       item,
       qty,
       unit: workUnitLabel(item),
-      sourceLabel: source,
+      sourceLabel: workAreaSourceLabel(item, spaces),
       subtotal: qty * item.unitPrice,
     };
   });

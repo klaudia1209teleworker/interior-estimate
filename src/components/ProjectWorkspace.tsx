@@ -162,6 +162,19 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   /** 無空間則不可「依空間建牆」 */
   const hasSpacesForWalls = flowSteps[1].done;
 
+  /** 施工／預算：可綁定的空間選項 */
+  const workSpaceOptions = useMemo(
+    () =>
+      (annotation?.floors ?? [])
+        .filter((f) => isGroupFloor(f) && f.points.length >= 3)
+        .map((f, i) => ({
+          id: f.id,
+          label: f.label?.trim() || `空間 ${i + 1}`,
+          locked: Boolean(f.locked),
+        })),
+    [annotation],
+  );
+
   const activeAlignment: PageAlignment = useMemo(() => {
     if (!floorPlan) return { page: 1, offsetX: 0, offsetY: 0, scale: 1 };
     if (alignMode && alignDraft) return alignDraft;
@@ -1117,11 +1130,16 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               <ConstructionPanel
                 project={project}
                 summary={areaSummary}
+                spaces={workSpaceOptions}
                 onChange={(next) => void persistProject(next)}
               />
             )}
             {tab === "budget" && (
-              <BudgetPanel project={project} summary={areaSummary} />
+              <BudgetPanel
+                project={project}
+                summary={areaSummary}
+                spaces={workSpaceOptions}
+              />
             )}
             {tab === "pay" && (
               <PaymentPanel

@@ -184,7 +184,18 @@ export interface WorkItem {
   unitPrice: number;
   /** 工期（天） */
   durationDays: number;
+  /**
+   * 數量連動面積種類：
+   * - floor / interiorWall（exteriorWall 相容舊資料＝牆）／none
+   * - 未設 `spaceId`＝全案加總（舊行為）
+   * - 有 `spaceId`＝該空間鎖定地板或該空間群組牆面積
+   */
   areaLink: WorkAreaLink;
+  /**
+   * 綁定空間（綠框 `FloorPolygon.id`）。
+   * 未設＝全案；設了則用量取該空間地板／牆群組，非整案、非單段牆。
+   */
+  spaceId?: string;
   /** 手動數量覆寫（若有則不依面積） */
   quantityOverride?: number;
   note?: string;

@@ -5,15 +5,19 @@ import { formatTwd, newId } from "@/lib/units";
 import {
   AREA_LINK_LABELS,
   pruneSchedule,
+  workAreaSourceLabel,
   workQuantity,
   workSubtotal,
   workUnitLabel,
   WORK_ITEM_PRESETS,
+  type WorkSpaceOption,
 } from "@/lib/work";
 
 interface Props {
   project: ProjectRecord;
   summary: AreaSummary | null;
+  /** 可綁定的空間（綠框）；舊資料無此 prop 則僅全案 */
+  spaces?: WorkSpaceOption[];
   onChange: (next: ProjectRecord) => void;
 }
 
@@ -29,7 +33,12 @@ function isFixedMode(item: WorkItem): boolean {
   return item.areaLink === "none" || item.quantityOverride != null;
 }
 
-export function ConstructionPanel({ project, summary, onChange }: Props) {
+export function ConstructionPanel({
+  project,
+  summary,
+  spaces = [],
+  onChange,
+}: Props) {
   const items = project.workItems;
 
   function commit(workItems: WorkItem[]) {
@@ -88,6 +97,10 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
         ))}
       </div>
 
+      <p className="text-[11px] leading-relaxed text-slate-600">
+        數量可連動全案或指定空間的鎖定地板／該空間牆面積（非整案單段牆）。
+      </p>
+
       {!summary && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
           尚未有面積彙總時，面積連動數量為 0；可改用「固定數量」或先完成標註／比例尺。
@@ -104,6 +117,19 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
             const qty = workQuantity(item, summary);
             const fixed = isFixedMode(item);
             const selectValue = fixed ? "fixed" : item.areaLink;
+            const boundSpace = item.spaceId
+              ? spaces.find((s) => s.id === item.spaceId)
+              : undefined;
+            const floorUnlocked =
+              !fixed &&
+              item.areaLink === "floor" &&
+              item.spaceId != null &&
+              boundSpace != null &&
+              !boundSpace.locked;
+            const spaceMissing =
+              !fixed &&
+              item.spaceId != null &&
+              !spaces.some((s) => s.id === item.spaceId);
 
             return (
               <li
@@ -162,7 +188,7 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                   </label>
 
                   <label className="col-span-2 text-slate-600">
-                    數量來源
+                    類型（數量來源）
                     <select
                       className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
                       value={selectValue}
@@ -173,6 +199,7 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                           commit(
                             patchItem(items, item.id, {
                               areaLink: "none",
+                              spaceId: undefined,
                               quantityOverride: current > 0 ? current : 1,
                             }),
                           );
@@ -190,7 +217,6 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                       <option value="interiorWall">
                         {AREA_LINK_LABELS.interiorWall}
                       </option>
-                      {/* 相容舊施工項 exteriorWall；數值與 interiorWall 同為合併牆面積 */}
                       {item.areaLink === "exteriorWall" && (
                         <option value="exteriorWall">
                           {AREA_LINK_LABELS.exteriorWall}
@@ -199,6 +225,38 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                       <option value="fixed">{AREA_LINK_LABELS.none}</option>
                     </select>
                   </label>
+
+                  {!fixed && (
+                    <label className="col-span-2 text-slate-600">
+                      綁定空間
+                      <select
+                        className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
+                        value={item.spaceId ?? ""}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          commit(
+                            patchItem(items, item.id, {
+                              spaceId: v === "" ? undefined : v,
+                              quantityOverride: undefined,
+                            }),
+                          );
+                        }}
+                      >
+                        <option value="">全案（不指定空間）</option>
+                        {spaces.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.label}
+                            {s.locked ? "" : "（未鎖定）"}
+                          </option>
+                        ))}
+                      </select>
+                      {spaces.length === 0 && (
+                        <span className="mt-0.5 block text-[10px] text-slate-500">
+                          尚無空間。請先完成步驟2，或維持「全案」。
+                        </span>
+                      )}
+                    </label>
+                  )}
 
                   {fixed ? (
                     <label className="col-span-2 text-slate-600">
@@ -213,6 +271,7 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                           commit(
                             patchItem(items, item.id, {
                               areaLink: "none",
+                              spaceId: undefined,
                               quantityOverride: Math.max(
                                 0,
                                 Number(e.target.value) || 0,
@@ -224,13 +283,28 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                     </label>
                   ) : (
                     <div className="col-span-2 rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-slate-700">
-                      連動數量：{" "}
-                      <span className="tabular-nums text-slate-900">
-                        {qty.toFixed(2)} {workUnitLabel(item)}
-                      </span>
+                      <div>
+                        連動數量：{" "}
+                        <span className="tabular-nums text-slate-900">
+                          {qty.toFixed(2)} {workUnitLabel(item)}
+                        </span>
+                        <span className="ml-1 text-[10px] text-slate-500">
+                          （{workAreaSourceLabel(item, spaces)}）
+                        </span>
+                      </div>
+                      {floorUnlocked && (
+                        <p className="mt-1 text-[10px] text-amber-800">
+                          此空間尚未鎖定，地板面積為 0；請先鎖定綠框或改綁牆面／全案。
+                        </p>
+                      )}
+                      {spaceMissing && (
+                        <p className="mt-1 text-[10px] text-rose-700">
+                          綁定的空間已不存在，數量為 0；請改選空間或改為全案。
+                        </p>
+                      )}
                       <button
                         type="button"
-                        className="ml-2 text-[10px] text-teal-700 underline"
+                        className="mt-1 text-[10px] text-teal-700 underline"
                         onClick={() =>
                           commit(
                             patchItem(items, item.id, {
