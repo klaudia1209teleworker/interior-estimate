@@ -70,7 +70,7 @@ export function DrawingMetaPanel({
 
       {!complete && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
-          請先設定紙幅與繪圖比例，系統會換算實際尺寸；確認後會自動執行圖面辨識（可微調），亦可手動標註。手動比例尺可稍後校正。
+          請先設定紙幅與繪圖比例，系統會換算實際尺寸；確認後會自動執行圖面辨識（可微調），亦可手動標註。比例相關設定皆在此分頁，不占上方功能列。
         </p>
       )}
 

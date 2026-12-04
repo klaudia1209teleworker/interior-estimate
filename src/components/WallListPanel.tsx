@@ -5,7 +5,7 @@ import {
   wallLengthM,
   wallScaledLengthM,
 } from "@/lib/area";
-import type { AnnotationRecord, WallKind, WallSegment } from "@/lib/types";
+import type { AnnotationRecord, WallSegment } from "@/lib/types";
 import { formatM2 } from "@/lib/units";
 
 interface Props {
@@ -16,10 +16,6 @@ interface Props {
   lengthDecimals?: 2 | 3;
   onSelectWall: (id: string | null) => void;
   onWallsChange: (walls: WallSegment[]) => void;
-}
-
-function kindLabel(kind: WallSegment["kind"]): string {
-  return kind === "exterior" ? "主牆" : "一般牆";
 }
 
 export function WallListPanel({
@@ -58,11 +54,6 @@ export function WallListPanel({
     );
   }
 
-  function setKind(id: string, kind: WallKind) {
-    patchWall(id, { kind });
-    onSelectWall(id);
-  }
-
   function removeWall(id: string) {
     onWallsChange(ann.walls.filter((w) => w.id !== id));
     if (selectedWallId === id) onSelectWall(null);
@@ -72,16 +63,16 @@ export function WallListPanel({
     <section className="space-y-2">
       <h2 className="text-sm font-semibold text-slate-800">牆段長度</h2>
       <p className="text-[11px] leading-relaxed text-slate-600">
-        圖上點選會同步選中此處；可切換主牆（紅）／一般牆（藍）。新增線條請用右側底部懸浮鈕。
+        圖上點選會同步選中此處。牆面為單一類型；新增請用右側底部「＋牆線」。
       </p>
       {metersPerPixel == null && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
-          尚未有比例時僅能手動輸入長度；完成圖面基本資料或比例尺後可自動推算。
+          尚未有比例時僅能手動輸入長度；完成圖面基本資料後可自動推算。
         </p>
       )}
       {walls.length === 0 ? (
         <p className="text-xs text-slate-600">
-          尚無牆段。請用右側底部「新增主牆／一般牆」，或工具列在圖上拖曳畫線。
+          尚無牆段。請用右側底部「＋牆線」新增。
         </p>
       ) : (
         <ul className="space-y-2">
@@ -113,14 +104,7 @@ export function WallListPanel({
                   }
                 >
                   <span className="text-xs font-semibold text-slate-900">
-                    <span
-                      className={
-                        w.kind === "exterior" ? "text-red-700" : "text-blue-700"
-                      }
-                    >
-                      {kindLabel(w.kind)}
-                    </span>{" "}
-                    #{index + 1}
+                    <span className="text-slate-700">牆</span> #{index + 1}
                     {w.draft ? (
                       <span className="ml-1 font-normal text-sky-700">
                         （草稿）
@@ -131,35 +115,6 @@ export function WallListPanel({
                     {selected ? "收合" : "選取"}
                   </span>
                 </button>
-
-                <div
-                  className="mt-2 flex flex-wrap gap-1"
-                  role="group"
-                  aria-label="牆類型"
-                >
-                  <button
-                    type="button"
-                    className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
-                      w.kind === "exterior"
-                        ? "border-red-700 bg-red-700 text-white"
-                        : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
-                    }`}
-                    onClick={() => setKind(w.id, "exterior")}
-                  >
-                    主牆（紅）
-                  </button>
-                  <button
-                    type="button"
-                    className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
-                      w.kind === "interior"
-                        ? "border-blue-700 bg-blue-700 text-white"
-                        : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
-                    }`}
-                    onClick={() => setKind(w.id, "interior")}
-                  >
-                    一般牆（藍）
-                  </button>
-                </div>
 
                 <div className="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5 text-xs">
                   <span className="text-slate-600">推算</span>

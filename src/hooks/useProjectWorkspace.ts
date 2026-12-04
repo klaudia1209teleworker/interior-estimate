@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { computeAreaSummary, syncRegionGroupsFromWalls } from "@/lib/area";
+import { computeAreaSummary } from "@/lib/area";
 import {
   emptyAnnotation,
   getAnnotationByFloorPlan,
@@ -141,13 +141,9 @@ export function useProjectWorkspace(projectId: string) {
   }, [applyPageUrl]);
 
   const persistAnnotation = useCallback(async (next: AnnotationRecord) => {
-    const floors = syncRegionGroupsFromWalls(next.floors, next.walls);
-    const synced =
-      floors === next.floors
-        ? next
-        : { ...next, floors, updatedAt: Date.now() };
-    setAnnotation(synced);
-    await saveAnnotation(synced);
+    // 綠框空間改由「＋空間」手動繪製；不再依閉合牆自動同步寫入
+    setAnnotation(next);
+    await saveAnnotation(next);
   }, []);
 
   const areaSummary: AreaSummary | null =

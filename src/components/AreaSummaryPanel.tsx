@@ -13,7 +13,7 @@ function RegionList({
   if (summary.regions.length === 0) {
     return (
       <p className="text-[11px] text-slate-600">
-        尚無鎖定綠框群組。請於「區域群組」命名並鎖定；地板只認鎖定綠框內牆線閉合。
+        尚無鎖定空間。請用「＋空間」新增綠框並鎖定；地板只認鎖定綠框內牆線閉合。
       </p>
     );
   }
@@ -151,12 +151,12 @@ export function AreaSummaryPanel({
       )}
       {scaleSource === "drawingMeta" && (
         <p className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-[11px] text-slate-700">
-          換算來源：紙幅＋繪圖比例。可用「比例尺」工具兩點量測做覆寫校正。
+          換算來源：紙幅＋繪圖比例（於「圖面基本資料」設定）。
         </p>
       )}
       {scaleSource === "manual" && (
         <div className="rounded border border-sky-200 bg-sky-50 px-2 py-1.5 text-[11px] text-sky-900">
-          換算來源：手動兩點比例尺（覆寫中）
+          換算來源：手動比例尺覆寫（可於「圖面基本資料」清除）
           {onClearManualScale && (
             <button
               type="button"
@@ -190,27 +190,24 @@ export function AreaSummaryPanel({
       {summary && (
         <div>
           <Row
-            label="一般牆"
-            m2={summary.interiorWallM2}
-            ping={summary.interiorWallPing}
-            overridden={summary.usedOverrides.interiorWall}
+            label="牆面"
+            m2={summary.interiorWallM2 + summary.exteriorWallM2}
+            ping={summary.interiorWallPing + summary.exteriorWallPing}
+            overridden={
+              summary.usedOverrides.interiorWall ||
+              summary.usedOverrides.exteriorWall
+            }
             lengthDecimals={lengthDecimals}
             onOverride={(v) =>
-              onOverridesChange({ ...annotation.overrides, interiorWallM2: v })
+              onOverridesChange({
+                ...annotation.overrides,
+                interiorWallM2: v,
+                exteriorWallM2: undefined,
+              })
             }
           />
           <Row
-            label="主牆"
-            m2={summary.exteriorWallM2}
-            ping={summary.exteriorWallPing}
-            overridden={summary.usedOverrides.exteriorWall}
-            lengthDecimals={lengthDecimals}
-            onOverride={(v) =>
-              onOverridesChange({ ...annotation.overrides, exteriorWallM2: v })
-            }
-          />
-          <Row
-            label="地板（鎖定綠框＋牆線閉合）"
+            label="地板（鎖定空間＋牆線閉合）"
             m2={summary.floorM2}
             ping={summary.floorPing}
             overridden={summary.usedOverrides.floor}
@@ -224,13 +221,13 @@ export function AreaSummaryPanel({
       {summary && !summary.usedOverrides.floor && (
         <div className="space-y-1">
           <h3 className="text-xs font-semibold text-slate-800">
-            鎖定綠框群組地板
+            鎖定空間地板
           </h3>
           <RegionList summary={summary} lengthDecimals={lengthDecimals} />
         </div>
       )}
       <p className="text-[10px] text-slate-500">
-        牆面積＝確認長度×牆高加總。地板＝**鎖定綠框群組**內牆線閉合面積（紫辨識區不計）；未閉合顯示
+        牆面積＝確認長度×牆高加總（單一牆種）。地板＝鎖定空間內牆線閉合面積（紫辨識區不計）；未閉合顯示
         —。坪＝m²÷3.305785。
       </p>
     </section>

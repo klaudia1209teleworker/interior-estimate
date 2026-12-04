@@ -11,8 +11,8 @@ import { formatTwd } from "./units";
 
 export const AREA_LINK_LABELS: Record<WorkAreaLink, string> = {
   floor: "地板面積",
-  interiorWall: "一般牆面積",
-  exteriorWall: "主牆面積",
+  interiorWall: "牆面積",
+  exteriorWall: "牆面積",
   none: "固定數量",
 };
 
@@ -232,10 +232,10 @@ export const WORK_ITEM_PRESETS: Omit<WorkItem, "id">[] = [
     areaLink: "floor",
   },
   {
-    name: "主牆整修",
+    name: "牆面整修",
     unitPrice: 1800,
     durationDays: 3,
-    areaLink: "exteriorWall",
+    areaLink: "interiorWall",
   },
   {
     name: "水電配管",

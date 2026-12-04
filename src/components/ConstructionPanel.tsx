@@ -190,9 +190,12 @@ export function ConstructionPanel({ project, summary, onChange }: Props) {
                       <option value="interiorWall">
                         {AREA_LINK_LABELS.interiorWall}
                       </option>
-                      <option value="exteriorWall">
-                        {AREA_LINK_LABELS.exteriorWall}
-                      </option>
+                      {/* 相容舊施工項 exteriorWall；數值與 interiorWall 同為合併牆面積 */}
+                      {item.areaLink === "exteriorWall" && (
+                        <option value="exteriorWall">
+                          {AREA_LINK_LABELS.exteriorWall}
+                        </option>
+                      )}
                       <option value="fixed">{AREA_LINK_LABELS.none}</option>
                     </select>
                   </label>

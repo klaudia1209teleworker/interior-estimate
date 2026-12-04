@@ -818,6 +818,9 @@ export function wallsInRegion(
  * 依閉合牆線同步綠框群組：
  * - 保留紫辨識區、手動綠框、已鎖定／已命名綠框
  * - 替換未鎖定的自動綠框；新閉合環產生新綠框
+ *
+ * @deprecated Kay 2026-12-04：綠框改「＋空間」手動；persist 已不再呼叫。
+ * 保留函式供舊資料／測試參考；地板計算仍用 closedPolygonsFromWalls。
  */
 export function syncRegionGroupsFromWalls(
   floors: FloorPolygon[],
@@ -992,7 +995,9 @@ export function areaByKind(
   summary: AreaSummary,
   kind: "interiorWall" | "exteriorWall" | "floor",
 ): number {
-  if (kind === "interiorWall") return summary.interiorWallM2;
-  if (kind === "exteriorWall") return summary.exteriorWallM2;
+  // 牆面單一類型：兩種連結皆回傳合併牆面積（相容舊施工項）
+  if (kind === "interiorWall" || kind === "exteriorWall") {
+    return summary.interiorWallM2 + summary.exteriorWallM2;
+  }
   return summary.floorM2;
 }
