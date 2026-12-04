@@ -24,6 +24,7 @@ import {
   removePolygonVertex,
   translatePolygon,
   wallLengthM,
+  wallsAfterSpaceDeleted,
   wallScaledLengthM,
 } from "@/lib/area";
 import type { PageAlignment } from "@/lib/types";
@@ -119,6 +120,9 @@ interface Props {
   wallHeightM: number;
   metersPerPixel: number | null;
   selectedWallId: string | null;
+  /** 選取／聯動高亮的空間（綠框 id） */
+  selectedFloorId?: string | null;
+  onSelectFloor?: (id: string | null) => void;
   /** 長度標籤小數位數（drawingMeta.lengthDecimalPlaces） */
   lengthDecimals?: 2 | 3;
   /** 圖層顯示：紫辨識區／綠空間／紅藍牆 */
@@ -365,7 +369,9 @@ function paint(
   for (const floor of floorsOrdered) {
     if (floor.points.length < 2) continue;
     const isGroup = isGroupFloor(floor);
-    const selected = !floor.locked && floor.id === selectedFloorId;
+    // 聯動高亮含已鎖定空間；編輯控點仍僅未鎖定
+    const selected = floor.id === selectedFloorId;
+    const canEdit = selected && !floor.locked;
     const fill = isGroup
       ? floor.locked
         ? "rgba(21, 128, 61, 0.12)"
@@ -425,7 +431,7 @@ function paint(
         : (floor.label ?? (isGroup ? "空間" : "紫辨識區"));
       ctx.fillText(tag, p0.x + 6 / view.zoom, p0.y + 14 / view.zoom);
     }
-    if (selected && floor.points.length >= 3) {
+    if (canEdit && floor.points.length >= 3) {
       const hs = 5 / view.zoom;
       for (let i = 0; i < floor.points.length; i++) {
         const a = floor.points[i];
@@ -480,7 +486,11 @@ function paint(
     if (wall.alignGuide && !showAlignGuides) continue;
     // 內容牆受圖層「牆面」開關控制
     if (!wall.alignGuide && !layerVisibility.walls) continue;
-    const selected = wall.id === selectedWallId;
+    const linked =
+      Boolean(selectedFloorId) &&
+      wall.spaceId != null &&
+      wall.spaceId === selectedFloorId;
+    const selected = wall.id === selectedWallId || linked;
     const isGuide = Boolean(wall.alignGuide);
     ctx.beginPath();
     wall.points.forEach((p, i) =>
@@ -491,7 +501,7 @@ function paint(
       ctx.lineWidth = (selected ? 2.5 : 1.75) / view.zoom;
       ctx.setLineDash([5 / view.zoom, 4 / view.zoom]);
     } else {
-      // 牆面單一色（相容舊資料 exterior／interior 同色顯示）
+      // 牆面單一色；聯動高亮用 teal
       ctx.strokeStyle = selected
         ? "#0f766e"
         : wall.draft
@@ -649,6 +659,8 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       wallHeightM,
       metersPerPixel,
       selectedWallId,
+      selectedFloorId = null,
+      onSelectFloor,
       lengthDecimals = 2,
       layerVisibility = DEFAULT_LAYER_VISIBILITY,
       onSelectWall,
@@ -710,15 +722,14 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     const strokeWinCleanup = useRef<(() => void) | null>(null);
     const spaceHeld = useRef(false);
     const [spacePan, setSpacePan] = useState(false);
-    const [selectedFloorId, setSelectedFloorId] = useState<string | null>(null);
     const [hover, setHover] = useState<Point | null>(null);
     const [guideDraft, setGuideDraft] = useState<Point[]>([]);
     /** 拖曳畫牆時起點（供即時預覽） */
     const [strokeStart, setStrokeStart] = useState<Point | null>(null);
 
-    useEffect(() => {
-      if (selectedWallId) setSelectedFloorId(null);
-    }, [selectedWallId]);
+    function setSelectedFloorId(id: string | null) {
+      onSelectFloor?.(id);
+    }
 
     // 隱藏圖層時清掉對應選取
     useEffect(() => {
@@ -727,16 +738,20 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     useEffect(() => {
       if (!selectedFloorId) return;
       const f = annotation.floors.find((x) => x.id === selectedFloorId);
-      if (!f) return;
+      if (!f) {
+        onSelectFloor?.(null);
+        return;
+      }
       const show = isRecognitionFloor(f)
         ? layerVisibility.recognition
         : layerVisibility.spaces;
-      if (!show) setSelectedFloorId(null);
+      if (!show) onSelectFloor?.(null);
     }, [
       annotation.floors,
       layerVisibility.recognition,
       layerVisibility.spaces,
       selectedFloorId,
+      onSelectFloor,
     ]);
 
     useEffect(() => {
@@ -746,12 +761,12 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
     // 進入畫牆／地板工具時清綠框選取，避免鎖定鈕／控點殘留干擾
     useEffect(() => {
       if (tool === "interiorWall" || tool === "exteriorWall" || tool === "floor") {
-        setSelectedFloorId(null);
+        onSelectFloor?.(null);
         setDraftPoints([]);
         setStrokeStart(null);
         strokeDrag.current = null;
       }
-    }, [tool]);
+    }, [tool, onSelectFloor]);
 
     // Space 按住＝臨時平移；放開恢復原工具（不改 tool state）
     useEffect(() => {
@@ -1137,12 +1152,20 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       if (points.length < 2) return;
       if (distancePx(points[0], points[points.length - 1]) < 1) return;
       const ann = annotationRef.current;
+      const bindSpace =
+        selectedFloorId &&
+        ann.floors.some(
+          (f) => f.id === selectedFloorId && isGroupFloor(f),
+        )
+          ? selectedFloorId
+          : undefined;
       const wall: WallSegment = {
         id: newId(),
         kind,
         points: points.map((p) => ({ ...p })),
         heightM: wallHeightM,
         draft: false,
+        spaceId: bindSpace,
       };
       onAnnotationChange({
         ...ann,
@@ -1175,7 +1198,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         floors: [...ann.floors, floor],
         updatedAt: Date.now(),
       });
-      setSelectedFloorId(floor.id);
+      onSelectFloor?.(floor.id);
       onSelectWall(null);
       onToolChange?.("select");
       activeFloorVertex.current = null;
@@ -1250,12 +1273,17 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
                 return;
               }
             }
+            // 刪空間：草稿牆（同 spaceId）刪除；已確認牆清 spaceId
             onAnnotationChange({
               ...annotation,
               floors: annotation.floors.filter((f) => f.id !== selectedFloorId),
+              walls: wallsAfterSpaceDeleted(
+                annotation.walls,
+                selectedFloorId,
+              ),
               updatedAt: Date.now(),
             });
-            setSelectedFloorId(null);
+            onSelectFloor?.(null);
             activeFloorVertex.current = null;
             return;
           }

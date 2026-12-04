@@ -27,7 +27,7 @@ function RegionList({
           <div className="min-w-0 text-slate-800">
             <span className="font-medium">{r.label ?? `空間 ${i + 1}`}</span>
             <span className="ml-1 text-slate-500">
-              · 區內 {r.wallCount} 段牆（僅參考）
+              · 綁定 {r.wallCount} 段牆
             </span>
           </div>
           <div className="shrink-0 text-right tabular-nums text-slate-900">
@@ -183,7 +183,7 @@ export function AreaSummaryPanel({
       {summary && (
         <div>
           <Row
-            label="牆面"
+            label="全案牆面積"
             m2={summary.interiorWallM2 + summary.exteriorWallM2}
             ping={summary.interiorWallPing + summary.exteriorWallPing}
             overridden={
@@ -199,6 +199,12 @@ export function AreaSummaryPanel({
               })
             }
           />
+          <p className="border-b border-slate-200 py-1.5 text-[11px] text-slate-600">
+            全案牆長{" "}
+            <span className="tabular-nums font-medium text-slate-900">
+              {formatM2(summary.wallLengthM, lengthDecimals)} m
+            </span>
+          </p>
           <Row
             label="地板（鎖定空間多邊形）"
             m2={summary.floorM2}
@@ -211,6 +217,35 @@ export function AreaSummaryPanel({
           />
         </div>
       )}
+      {summary && summary.spaceWallGroups.length > 0 && (
+        <div className="space-y-1">
+          <h3 className="text-xs font-semibold text-slate-800">
+            各空間群組牆長／牆面積
+          </h3>
+          <ul className="space-y-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-2">
+            {summary.spaceWallGroups.map((g) => (
+              <li
+                key={g.spaceId ?? "__unassigned__"}
+                className="flex items-start justify-between gap-2 text-[11px]"
+              >
+                <div className="min-w-0 text-slate-800">
+                  <span className="font-medium">{g.label}</span>
+                  <span className="ml-1 text-slate-500">
+                    · {g.wallCount} 段
+                  </span>
+                </div>
+                <div className="shrink-0 text-right tabular-nums text-slate-900">
+                  {formatM2(g.lengthM, lengthDecimals)} m
+                  <div className="text-[10px] text-slate-600">
+                    {formatM2(g.wallM2, lengthDecimals)} m² ·{" "}
+                    {formatPing(g.wallPing, lengthDecimals)} 坪
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {summary && !summary.usedOverrides.floor && (
         <div className="space-y-1">
           <h3 className="text-xs font-semibold text-slate-800">
@@ -220,7 +255,7 @@ export function AreaSummaryPanel({
         </div>
       )}
       <p className="text-[10px] text-slate-500">
-        牆面積＝現有確認牆線長度×牆高加總（與地板無關）。地板＝鎖定綠框空間多邊形面積加總（紫辨識區不計；刪牆不影響地板）。坪＝m²÷3.305785。
+        牆面積＝確認牆長×牆高（可依 spaceId 分組）。地板＝鎖定綠框多邊形（與牆脫鉤）。坪＝m²÷3.305785。
       </p>
     </section>
   );

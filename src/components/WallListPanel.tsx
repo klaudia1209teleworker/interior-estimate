@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import {
+  isGroupFloor,
   wallLengthM,
   wallScaledLengthM,
 } from "@/lib/area";
@@ -12,6 +13,7 @@ interface Props {
   annotation: AnnotationRecord | null;
   metersPerPixel: number | null;
   selectedWallId: string | null;
+  selectedFloorId?: string | null;
   /** 長度顯示小數位數（來自 drawingMeta） */
   lengthDecimals?: 2 | 3;
   onSelectWall: (id: string | null) => void;
@@ -24,6 +26,7 @@ export function WallListPanel({
   annotation,
   metersPerPixel,
   selectedWallId,
+  selectedFloorId = null,
   lengthDecimals = 2,
   onSelectWall,
   onWallsChange,
@@ -41,14 +44,23 @@ export function WallListPanel({
   if (!annotation) {
     return (
       <section>
-        <h2 className="text-sm font-semibold text-slate-800">牆段長度</h2>
-        <p className="mt-2 text-xs text-slate-500">上傳並劃牆後顯示各段長度</p>
+        <h2 className="text-sm font-semibold text-slate-800">牆段</h2>
+        <p className="mt-2 text-xs text-slate-500">上傳並劃牆後顯示各段長度／面積</p>
       </section>
     );
   }
 
   const ann = annotation;
   const walls = ann.walls.filter((w) => !w.alignGuide);
+  const spaces = ann.floors.filter(
+    (f) => isGroupFloor(f) && f.points.length >= 3,
+  );
+
+  function spaceLabel(spaceId: string | undefined): string {
+    if (!spaceId) return "未歸屬";
+    const s = spaces.find((f) => f.id === spaceId);
+    return s?.label ?? "（已刪空間）";
+  }
 
   /** 更新時保留對齊輔助線，勿只用內容牆覆寫整份 walls */
   function patchWall(id: string, patch: Partial<WallSegment>) {
@@ -65,7 +77,7 @@ export function WallListPanel({
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-800">牆段長度</h2>
+        <h2 className="text-sm font-semibold text-slate-800">牆段</h2>
         {onBuildFromSpaces && (
           <button
             type="button"
@@ -77,7 +89,7 @@ export function WallListPanel({
         )}
       </div>
       <p className="text-[11px] leading-relaxed text-slate-600">
-        步驟3：依空間邊界自動建牆（單一類型），或「＋牆線」手動。圖上點選會同步此處。
+        牆面積＝長度×牆高。可歸屬空間群組；選牆／選空間會聯動高亮。
       </p>
       {metersPerPixel == null && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
@@ -95,6 +107,8 @@ export function WallListPanel({
             const confirmed = wallLengthM(w, metersPerPixel);
             const overridden = w.lengthOverrideM != null && w.lengthOverrideM > 0;
             const selected = selectedWallId === w.id;
+            const linked =
+              selectedFloorId != null && w.spaceId === selectedFloorId;
             const area =
               confirmed != null ? confirmed * w.heightM : null;
             return (
@@ -105,7 +119,7 @@ export function WallListPanel({
                   else itemRefs.current.delete(w.id);
                 }}
                 className={`rounded-md border px-2 py-2 ${
-                  selected
+                  selected || linked
                     ? "border-teal-600 bg-teal-50 ring-1 ring-teal-600/30"
                     : "border-slate-200 bg-slate-50"
                 }`}
@@ -124,6 +138,9 @@ export function WallListPanel({
                         （草稿）
                       </span>
                     ) : null}
+                    <span className="ml-1 font-normal text-emerald-800">
+                      · {spaceLabel(w.spaceId)}
+                    </span>
                   </span>
                   <span className="text-[10px] text-slate-500">
                     {selected ? "收合" : "選取"}
@@ -131,6 +148,28 @@ export function WallListPanel({
                 </button>
 
                 <div className="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5 text-xs">
+                  <label className="text-slate-600" htmlFor={`space-${w.id}`}>
+                    歸屬空間
+                  </label>
+                  <select
+                    id={`space-${w.id}`}
+                    className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-slate-900"
+                    value={w.spaceId ?? ""}
+                    onFocus={() => onSelectWall(w.id)}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      patchWall(w.id, {
+                        spaceId: v === "" ? undefined : v,
+                      });
+                    }}
+                  >
+                    <option value="">未歸屬</option>
+                    {spaces.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label ?? "空間"}
+                      </option>
+                    ))}
+                  </select>
                   <span className="text-slate-600">推算</span>
                   <span className="tabular-nums text-slate-800">
                     {scaled != null ? `${fmt(scaled)} m` : "—"}
@@ -189,9 +228,12 @@ export function WallListPanel({
                     />
                     <span className="shrink-0 text-slate-600">m</span>
                   </div>
-                  <span className="text-slate-600">面積</span>
+                  <span className="text-slate-600">牆面積</span>
                   <span className="tabular-nums text-slate-900">
                     {area != null ? `${fmt(area)} m²` : "—"}
+                    <span className="ml-1 text-[10px] text-slate-500">
+                      （長×高）
+                    </span>
                     {overridden && (
                       <span className="ml-1 text-[10px] text-amber-700">
                         已覆寫長度
@@ -226,7 +268,7 @@ export function WallListPanel({
       )}
       {walls.length > 0 && (
         <p className="text-[10px] text-slate-500">
-          共 {walls.length} 段 · 確認長度加總後計入面積彙總（草稿需先確認）
+          共 {walls.length} 段 · 牆面積＝確認長度×牆高；可依空間群組彙總
         </p>
       )}
     </section>

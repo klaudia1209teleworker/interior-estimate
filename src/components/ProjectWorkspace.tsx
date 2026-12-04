@@ -27,6 +27,7 @@ import {
   resolveMetersPerPixel,
   spacesFromRecognition,
   stripAlignGuides,
+  wallsAfterSpaceDeleted,
   wallsFromSpaceBoundaries,
 } from "@/lib/area";
 import { runLocalAutoDraft } from "@/lib/auto-draft";
@@ -90,6 +91,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   const [autoBusy, setAutoBusy] = useState(false);
   const [zoomPct, setZoomPct] = useState(100);
   const [selectedWallId, setSelectedWallId] = useState<string | null>(null);
+  const [selectedFloorId, setSelectedFloorId] = useState<string | null>(null);
   const [alignMode, setAlignMode] = useState(false);
   const [alignGuideDraw, setAlignGuideDraw] = useState(false);
   const [alignDraft, setAlignDraft] = useState<PageAlignment | null>(null);
@@ -331,7 +333,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     setTool(next);
   }
 
-  /** 右側 FAB：新增一段牆於圖心，選取後可拖到定位（單一牆種） */
+  /** 右側 FAB：新增一段牆於圖心；若已選空間則寫入 spaceId */
   function addWallFromPanel() {
     if (!annotation || !canAnnotate) {
       setAutoMsg("請先完成圖面資料後再新增牆線");
@@ -343,6 +345,13 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     const cx = w * 0.5;
     const cy = h * 0.5;
     const half = Math.max(48, Math.min(w, h) * 0.12);
+    const bindSpace =
+      selectedFloorId &&
+      annotation.floors.some(
+        (f) => f.id === selectedFloorId && isGroupFloor(f),
+      )
+        ? selectedFloorId
+        : undefined;
     const wall = {
       id: newId(),
       kind: "interior" as const,
@@ -352,6 +361,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       ],
       heightM: project?.defaultWallHeightM ?? 2.8,
       draft: false as const,
+      spaceId: bindSpace,
     };
     void persistAnnotation({
       ...annotation,
@@ -359,9 +369,31 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       updatedAt: Date.now(),
     });
     setSelectedWallId(wall.id);
+    if (bindSpace) setSelectedFloorId(bindSpace);
     setTool("select");
     setTab("plan");
-    setAutoMsg("已新增牆線：請在圖上拖移／拉端點調整位置");
+    setAutoMsg(
+      bindSpace
+        ? "已新增牆線並歸屬目前空間：請拖移／拉端點調整"
+        : "已新增牆線：請拖移調整；可在右側列表歸屬空間",
+    );
+  }
+
+  function selectWall(id: string | null) {
+    setSelectedWallId(id);
+    if (!id || !annotation) return;
+    const w = annotation.walls.find((x) => x.id === id);
+    if (w?.spaceId) {
+      const space = annotation.floors.find(
+        (f) => f.id === w.spaceId && isGroupFloor(f),
+      );
+      if (space) setSelectedFloorId(space.id);
+    }
+  }
+
+  function selectFloor(id: string | null) {
+    setSelectedFloorId(id);
+    if (id) setSelectedWallId(null);
   }
 
   /** 右側 FAB：進入逐點繪製任意多邊形空間 */
@@ -372,6 +404,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       return;
     }
     setSelectedWallId(null);
+    setSelectedFloorId(null);
     setTool("floor");
     setTab("plan");
     setAutoMsg(
@@ -727,14 +760,16 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                   wallHeightM={project.defaultWallHeightM}
                   metersPerPixel={metersPerPixel}
                   selectedWallId={selectedWallId}
+                  selectedFloorId={selectedFloorId}
                   lengthDecimals={lengthDecimals}
                   onSelectWall={(id) => {
-                    setSelectedWallId(id);
+                    selectWall(id);
                     if (id) {
                       setTool("select");
                       setTab("plan");
                     }
                   }}
+                  onSelectFloor={selectFloor}
                   onZoomChange={(z) =>
                     setZoomPct(Math.max(1, Math.round(z * 100)))
                   }
@@ -930,6 +965,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 <RegionGroupPanel
                   annotation={annotation}
                   disabled={!canAnnotate}
+                  selectedFloorId={selectedFloorId}
+                  onSelectFloor={selectFloor}
                   onChange={(floors) => {
                     if (!annotation || !canAnnotate) return;
                     void persistAnnotation({
@@ -938,15 +975,29 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                       updatedAt: Date.now(),
                     });
                   }}
+                  onDeleteSpace={(spaceId) => {
+                    if (!annotation || !canAnnotate) return;
+                    void persistAnnotation({
+                      ...annotation,
+                      floors: annotation.floors.filter((f) => f.id !== spaceId),
+                      walls: wallsAfterSpaceDeleted(
+                        annotation.walls,
+                        spaceId,
+                      ),
+                      updatedAt: Date.now(),
+                    });
+                    if (selectedFloorId === spaceId) setSelectedFloorId(null);
+                  }}
                   onCreateFromRecognition={createSpacesFromRecognitionRegions}
                 />
                 <WallListPanel
                   annotation={annotation}
                   metersPerPixel={metersPerPixel}
                   selectedWallId={selectedWallId}
+                  selectedFloorId={selectedFloorId}
                   lengthDecimals={lengthDecimals}
                   onSelectWall={(id) => {
-                    setSelectedWallId(id);
+                    selectWall(id);
                     if (id) setTool("select");
                   }}
                   onWallsChange={(walls) => {

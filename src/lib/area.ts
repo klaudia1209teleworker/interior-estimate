@@ -13,6 +13,7 @@ import type {
   Point,
   RegionFloorArea,
   ScaleCalibration,
+  SpaceWallGroup,
   WallSegment,
 } from "./types";
 import { m2ToPing, newId } from "./units";
@@ -890,10 +891,10 @@ function wallEndpointsClose(
 }
 
 /**
- * 步驟 3：依空間多邊形邊界建立周圍牆線（單一牆種）。
+ * 步驟 3：依空間多邊形邊界建立周圍牆線（單一牆種），並寫入 `spaceId`。
  * **沒有空間 → 回傳空陣列，絕不憑空建牆。**
  * 優先用已鎖定空間；若無鎖定則用全部非草稿綠框。
- * 回傳新建牆段（呼叫端決定如何與既有牆合併）；手動「＋牆線」不經此函式。
+ * 相鄰空間共用邊去重時保留先出現者之 spaceId。
  */
 export function wallsFromSpaceBoundaries(
   floors: FloorPolygon[],
@@ -922,11 +923,12 @@ export function wallsFromSpaceBoundaries(
         ],
         heightM: wallHeightM,
         draft: true,
+        spaceId: space.id,
         label: `${space.label ?? "空間"}牆`,
       });
     }
   }
-  // 相鄰空間共用邊去重
+  // 相鄰空間共用邊去重（保留先寫入的 spaceId）
   const deduped: WallSegment[] = [];
   for (const w of walls) {
     const dup = deduped.some((k) =>
@@ -944,17 +946,47 @@ export function wallsFromSpaceBoundaries(
 }
 
 /**
- * 合併「依空間建牆」結果：保留對齊輔助線與已確認牆；以新草稿取代舊草稿內容牆。
- * `generated` 為空時不改動（無空間不建牆、也不清掉既有牆）。
- * 舊專案已確認牆線不受影響；手動「＋牆線」確認後會落在 keep。
+ * 合併「依空間建牆」結果：
+ * - 保留對齊輔助線與**已確認**牆（`!draft`，含已歸屬 spaceId 者）
+ * - 以新草稿取代「有 spaceId 的草稿牆」（跟隨空間邊界重建）
+ * - 保留無 spaceId 的草稿牆（罕見；手動多為已確認）
+ * - `generated` 為空時不改動
  */
 export function mergeWallsFromSpaces(
   existing: WallSegment[],
   generated: WallSegment[],
 ): WallSegment[] {
   if (generated.length === 0) return existing;
-  const keep = existing.filter((w) => w.alignGuide || !w.draft);
+  const keep = existing.filter(
+    (w) => w.alignGuide || !w.draft || !w.spaceId,
+  );
   return [...keep, ...generated];
+}
+
+/**
+ * 刪除空間時的牆關係：
+ * - 草稿且 spaceId 相符 → 刪除（跟隨空間消失）
+ * - 已確認且 spaceId 相符 → 清除 spaceId（保留牆線，改為未歸屬）
+ */
+export function wallsAfterSpaceDeleted(
+  walls: WallSegment[],
+  spaceId: string,
+): WallSegment[] {
+  return walls
+    .filter((w) => !(w.draft && w.spaceId === spaceId && !w.alignGuide))
+    .map((w) =>
+      w.spaceId === spaceId ? { ...w, spaceId: undefined } : w,
+    );
+}
+
+/** 依 spaceId 篩選內容牆 */
+export function wallsBoundToSpace(
+  walls: WallSegment[],
+  spaceId: string,
+): WallSegment[] {
+  return walls.filter(
+    (w) => !w.alignGuide && w.spaceId === spaceId,
+  );
 }
 
 /**
@@ -1033,8 +1065,7 @@ export function syncRegionGroupsFromWalls(
 
 /**
  * 鎖定綠框空間地板：只依空間多邊形本身計算面積，與牆線無關。
- * （刪門／玻璃等牆段不影響地板；牆長另由現有牆線加總。）
- * 紫框不計。`walls` 參數僅供區內牆段數顯示，不參與面積。
+ * wallCount 改為 spaceId 綁定牆段數（非幾何落在區內）。
  */
 export function computeLockedRegionFloorAreas(
   floors: FloorPolygon[],
@@ -1045,19 +1076,99 @@ export function computeLockedRegionFloorAreas(
     (f) => isGroupFloor(f) && f.locked && f.points.length >= 3,
   );
   return locked.map((floor, index) => {
-    const group = wallsInRegion(walls, floor);
+    const bound = wallsBoundToSpace(walls, floor.id);
     const px2 = polygonAreaPx2(floor.points);
     const areaM2 = mPerPx != null && px2 > 0 ? px2 * mPerPx * mPerPx : 0;
     return {
       floorId: floor.id,
       label: floor.label ?? `空間 ${index + 1}`,
-      wallCount: group.length,
-      /** 鎖定且 ≥3 頂點即視為可計面積（不再要求牆線閉合） */
+      wallCount: bound.length,
       closed: true,
       areaM2,
       areaPing: m2ToPing(areaM2),
     };
   });
+}
+
+/**
+ * 依空間群組彙總牆長／牆面積（長度×牆高）。
+ * 含「未歸屬」一組（無 spaceId 或空間已刪）。
+ */
+export function computeSpaceWallGroups(
+  floors: FloorPolygon[],
+  walls: WallSegment[],
+  mPerPx: number | null,
+): SpaceWallGroup[] {
+  const spaces = floors.filter(
+    (f) => isGroupFloor(f) && f.points.length >= 3,
+  );
+  const byId = new Map(spaces.map((s) => [s.id, s]));
+  const buckets = new Map<
+    string,
+    { spaceId: string | null; label: string; walls: WallSegment[] }
+  >();
+
+  function bucketKey(spaceId: string | undefined): string {
+    if (spaceId && byId.has(spaceId)) return spaceId;
+    return "__unassigned__";
+  }
+
+  for (const w of walls) {
+    if (w.alignGuide) continue;
+    const key = bucketKey(w.spaceId);
+    let b = buckets.get(key);
+    if (!b) {
+      if (key === "__unassigned__") {
+        b = { spaceId: null, label: "未歸屬空間", walls: [] };
+      } else {
+        const s = byId.get(key)!;
+        b = {
+          spaceId: s.id,
+          label: s.label ?? "空間",
+          walls: [],
+        };
+      }
+      buckets.set(key, b);
+    }
+    b.walls.push(w);
+  }
+
+  // 有空間但尚無牆也列出（方便看群組）
+  for (const s of spaces) {
+    if (!buckets.has(s.id)) {
+      buckets.set(s.id, {
+        spaceId: s.id,
+        label: s.label ?? "空間",
+        walls: [],
+      });
+    }
+  }
+
+  const groups: SpaceWallGroup[] = [];
+  for (const b of buckets.values()) {
+    let lengthM = 0;
+    let wallM2 = 0;
+    for (const w of b.walls) {
+      const len = wallLengthM(w, mPerPx);
+      if (len == null) continue;
+      lengthM += len;
+      wallM2 += len * w.heightM;
+    }
+    groups.push({
+      spaceId: b.spaceId,
+      label: b.label,
+      wallCount: b.walls.length,
+      lengthM,
+      wallM2,
+      wallPing: m2ToPing(wallM2),
+    });
+  }
+  groups.sort((a, b) => {
+    if (a.spaceId == null) return 1;
+    if (b.spaceId == null) return -1;
+    return a.label.localeCompare(b.label, "zh-Hant");
+  });
+  return groups;
 }
 
 export function computeAreaSummary(
@@ -1093,7 +1204,10 @@ export function computeAreaSummary(
 
   let interiorWallM2 = 0;
   let exteriorWallM2 = 0;
+  let totalWallLengthM = 0;
   for (const w of walls) {
+    const len = wallLengthM(w, mPerPx);
+    if (len != null) totalWallLengthM += len;
     const a = wallAreaM2(w, mPerPx);
     if (w.kind === "interior") interiorWallM2 += a;
     else exteriorWallM2 += a;
@@ -1102,6 +1216,7 @@ export function computeAreaSummary(
   // 地板：僅鎖定綠框空間多邊形；與牆線脫鉤；紫辨識區不計
   const regions = computeLockedRegionFloorAreas(floors, walls, mPerPx);
   let floorM2 = regions.reduce((sum, r) => sum + r.areaM2, 0);
+  const spaceWallGroups = computeSpaceWallGroups(floors, walls, mPerPx);
 
   const o = annotation.overrides ?? {};
   const usedOverrides = {
@@ -1121,7 +1236,9 @@ export function computeAreaSummary(
     interiorWallPing: m2ToPing(interiorWallM2),
     exteriorWallPing: m2ToPing(exteriorWallM2),
     floorPing: m2ToPing(floorM2),
+    wallLengthM: totalWallLengthM,
     regions,
+    spaceWallGroups,
     usedOverrides,
   };
 }

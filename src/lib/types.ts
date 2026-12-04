@@ -65,6 +65,11 @@ export interface WallSegment {
   draft?: boolean;
   label?: string;
   /**
+   * 所屬空間（綠框 `FloorPolygon.id`）。
+   * 「依空間建牆」寫入；手動「＋牆線」可歸屬。舊資料可無此欄。
+   */
+  spaceId?: string;
+  /**
    * 對齊輔助線（僅對齊微調用，非內容牆）。
    * 疊加他頁或對齊完成後應隱藏／清除；不計入面積。
    * 未設或 false＝內容標註（單一牆種；kind 欄位僅相容舊資料）。
@@ -209,12 +214,24 @@ export interface ProjectRecord {
 export interface RegionFloorArea {
   floorId: string;
   label?: string;
-  /** 區內現有牆段數（僅資訊；不影響面積） */
+  /** 綁定至該空間的牆段數（spaceId；無 spaceId 舊牆不計入） */
   wallCount: number;
   /** 鎖定空間 ≥3 頂點即可計面積（恆 true；保留欄位相容） */
   closed: boolean;
   areaM2: number;
   areaPing: number;
+}
+
+/** 依空間群組的牆長／牆面積（spaceId 連動） */
+export interface SpaceWallGroup {
+  spaceId: string | null;
+  label: string;
+  wallCount: number;
+  /** 牆長加總（m） */
+  lengthM: number;
+  /** 牆面積加總＝各段長度×牆高（m²） */
+  wallM2: number;
+  wallPing: number;
 }
 
 export interface AreaSummary {
@@ -225,8 +242,12 @@ export interface AreaSummary {
   interiorWallPing: number;
   exteriorWallPing: number;
   floorPing: number;
-  /** 各鎖定綠框空間明細 */
+  /** 全案確認牆長加總（m） */
+  wallLengthM: number;
+  /** 各鎖定綠框空間地板明細 */
   regions: RegionFloorArea[];
+  /** 依空間群組的牆長／牆面積（含未歸屬） */
+  spaceWallGroups: SpaceWallGroup[];
   /** 是否使用覆寫值 */
   usedOverrides: {
     interiorWall: boolean;
