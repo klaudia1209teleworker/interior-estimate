@@ -93,8 +93,13 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   const [overlayImages, setOverlayImages] = useState<OverlayPageImage[]>([]);
   const [pageBusy, setPageBusy] = useState(false);
   const autoBusyRef = useRef(false);
+  const pageImageUrlRef = useRef<string | null>(null);
   const canvasRef = useRef<AnnotationCanvasHandle>(null);
   const pageCacheRef = useRef(new PageImageCache());
+
+  useEffect(() => {
+    pageImageUrlRef.current = pageImageUrl;
+  }, [pageImageUrl]);
 
   const metaReady = isDrawingMetaComplete(floorPlan?.drawingMeta);
   const scaleSource = floorPlan ? resolveScaleSource(floorPlan) : "none";
@@ -376,7 +381,9 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       return;
     }
     const size = floorPlan ? resolveCoordSize(floorPlan) : null;
-    if (!pageImageUrl || !size) {
+    // 用 ref 取最新 URL，避免 persist 後 closure 仍握著已 revoke 的舊網址
+    const imageUrl = pageImageUrlRef.current ?? pageImageUrl;
+    if (!imageUrl || !size) {
       setAutoMsg("請先上傳並顯示底圖");
       return;
     }
@@ -396,7 +403,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     setAutoMsg("正在辨識圖面區域與牆線…");
 
     try {
-      const img = await loadHtmlImage(pageImageUrl);
+      const img = await loadHtmlImage(imageUrl);
       const lockedRegions = currentAnn.floors.filter(
         (f) => isRecognitionFloor(f) && f.locked,
       );
@@ -587,7 +594,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               type="button"
               disabled={autoBusy || !pageImageUrl || !canAnnotate}
               className={TOOLBAR_BTN_ACCENT}
-              title="本機辨識紫辨識區與牆線（不上傳）；綠框由閉合牆線另算"
+              title="本機辨識紫辨識區與牆線（不上傳）；空間請用＋空間"
               onClick={() => void runFloorplanRecognition()}
             >
               {autoBusy ? "辨識中…" : "圖面辨識"}
@@ -718,9 +725,11 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 />
                 {floorPlan?.pageImageBlob ? (
                   <DrawingMetaPanel
-                    key={`${floorPlan.id}-${floorPlan.drawingMeta?.confirmedAt ?? "new"}`}
+                    key={floorPlan.id}
                     floorPlan={floorPlan}
+                    busy={autoBusy}
                     onSave={async (meta) => {
+                      // persist 僅改 meta 時不得 revoke 底圖 URL（見 useProjectWorkspace.applyPageUrl）
                       await persistFloorPlan({
                         ...floorPlan,
                         drawingMeta: meta,

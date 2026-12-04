@@ -17,14 +17,18 @@ interface Props {
   onSave: (meta: DrawingMeta) => Promise<void> | void;
   /** 僅更新設定（如小數位數），不重跑辨識 */
   onPatchSettings?: (meta: DrawingMeta) => Promise<void> | void;
+  /** 辨識進行中：避免重複點擊 */
+  busy?: boolean;
 }
 
 export function DrawingMetaPanel({
   floorPlan,
   onSave,
   onPatchSettings,
+  busy = false,
 }: Props) {
   const complete = isDrawingMetaComplete(floorPlan.drawingMeta);
+  // 父層以 key={floorPlan.id} 換檔重掛；勿用 confirmedAt 當 key（會清訊息、打斷點擊鏈）
   const [draft, setDraft] = useState<DrawingMeta>(
     () => floorPlan.drawingMeta ?? defaultDrawingMeta(),
   );
@@ -33,6 +37,7 @@ export function DrawingMetaPanel({
     return !(SCALE_PRESETS as readonly number[]).includes(n);
   });
   const [message, setMessage] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const extent = realWorldExtentM(draft);
   const canConfirm =
@@ -41,16 +46,24 @@ export function DrawingMetaPanel({
       ((draft.customWidthMm ?? 0) > 0 && (draft.customHeightMm ?? 0) > 0));
 
   async function confirm() {
-    if (!canConfirm) {
-      setMessage("請完整填寫紙幅與繪圖比例");
+    if (!canConfirm || saving || busy) {
+      if (!canConfirm) setMessage("請完整填寫紙幅與繪圖比例");
       return;
     }
     const next: DrawingMeta = {
       ...draft,
       confirmedAt: Date.now(),
     };
-    await onSave(next);
-    setMessage(`已確認：${describeDrawingMeta(next)}`);
+    setSaving(true);
+    setMessage(complete ? "正在更新並重新辨識圖面…" : "正在確認並圖面辨識…");
+    try {
+      await onSave(next);
+      setMessage(`已確認：${describeDrawingMeta(next)}`);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "儲存或辨識失敗");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -249,11 +262,15 @@ export function DrawingMetaPanel({
 
       <button
         type="button"
-        disabled={!canConfirm}
+        disabled={!canConfirm || saving || busy}
         className="w-full rounded bg-teal-700 py-2 text-sm font-medium text-white hover:bg-teal-600 disabled:opacity-40"
         onClick={() => void confirm()}
       >
-        {complete ? "更新並重新圖面辨識" : "確認並圖面辨識"}
+        {saving || busy
+          ? "辨識中…"
+          : complete
+            ? "更新並重新辨識圖面"
+            : "確認並圖面辨識"}
       </button>
       {message && <p className="text-[11px] text-teal-700">{message}</p>}
     </section>
