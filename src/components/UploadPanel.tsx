@@ -6,7 +6,6 @@ import {
   loadPdfDocument,
   renderPdfPageToBlob,
 } from "@/lib/pdf";
-import { resolveBasePage } from "@/lib/page-align";
 import { emptyAnnotation, saveAnnotation } from "@/lib/db";
 import type { FloorPlanRecord } from "@/lib/types";
 import { newId } from "@/lib/units";
@@ -36,24 +35,25 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
         const buffer = await file.arrayBuffer();
         const { pdf, pageCount } = await loadPdfDocument(buffer);
         setPdfPages(pageCount);
-        const basePage = 1;
-        const rendered = await renderPdfPageToBlob(pdf, basePage);
+        const firstPage = 1;
+        const rendered = await renderPdfPageToBlob(pdf, firstPage);
         const plan: FloorPlanRecord = {
           id: floorPlan?.id ?? newId(),
           projectId,
           mimeType: "application/pdf",
           fileName: file.name,
           blob: file,
-          page: basePage,
+          page: firstPage,
           pageCount,
           pageImageBlob: rendered.blob,
           pageWidth: rendered.width,
           pageHeight: rendered.height,
           drawingMeta: floorPlan?.drawingMeta,
           scale: floorPlan?.scale,
-          basePage,
-          coordWidth: rendered.width,
-          coordHeight: rendered.height,
+          // basePage 僅相容舊資料；UI 不再暴露基準頁語意
+          basePage: floorPlan?.basePage,
+          coordWidth: floorPlan?.coordWidth ?? rendered.width,
+          coordHeight: floorPlan?.coordHeight ?? rendered.height,
           overlayPages: [],
           pageAlignments: floorPlan?.pageAlignments,
           updatedAt: Date.now(),
@@ -63,7 +63,7 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
           await saveAnnotation(emptyAnnotation(projectId, plan.id));
         }
         setMessage(
-          `已載入 PDF（共 ${pageCount} 頁）。標註座標系＝第 ${basePage} 頁；換頁共用標註。`,
+          `已載入 PDF（共 ${pageCount} 頁）。空間／牆面標註全案共用；換頁只換底圖。`,
         );
       } else {
         const size = await imageFileToSize(file);
@@ -80,9 +80,9 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
           pageHeight: size.height,
           drawingMeta: floorPlan?.drawingMeta,
           scale: floorPlan?.scale,
-          basePage: 1,
-          coordWidth: size.width,
-          coordHeight: size.height,
+          basePage: floorPlan?.basePage,
+          coordWidth: floorPlan?.coordWidth ?? size.width,
+          coordHeight: floorPlan?.coordHeight ?? size.height,
           overlayPages: [],
           pageAlignments: undefined,
           updatedAt: Date.now(),
@@ -126,7 +126,7 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
       {(pdfPages || floorPlan?.pageCount) &&
         (pdfPages ?? floorPlan?.pageCount ?? 0) > 1 && (
           <p className="text-[11px] text-slate-600">
-            多頁控制請見下方「多頁疊合」：換頁共用標註、可疊加與鎖定對齊。
+            多頁請用上方功能列切換底圖頁；對齊見「底圖／面積」。
           </p>
         )}
 
@@ -134,7 +134,7 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
         <p className="truncate text-xs text-slate-600">
           目前：{floorPlan.fileName}
           {floorPlan.mimeType === "application/pdf"
-            ? ` · 第 ${floorPlan.page} 頁／共 ${floorPlan.pageCount} · 基準第 ${resolveBasePage(floorPlan)} 頁`
+            ? ` · 第 ${floorPlan.page} 頁／共 ${floorPlan.pageCount}（標註全案共用）`
             : ""}
         </p>
       )}

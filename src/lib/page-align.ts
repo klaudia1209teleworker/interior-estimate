@@ -1,5 +1,5 @@
 /**
- * 多頁 PDF：標註綁基準頁座標系；換頁只換底圖；可鎖定各頁對齊。
+ * 多頁 PDF：空間／牆面標註全案共用座標系；換頁只換底圖；可鎖定各頁對齊偏移。
  */
 import type { FloorPlanRecord, PageAlignment } from "./types";
 
@@ -9,11 +9,12 @@ export const DEFAULT_PAGE_ALIGNMENT: Omit<PageAlignment, "page"> = {
   scale: 1,
 };
 
+/** @deprecated 僅相容舊 basePage 資料；新邏輯勿再依賴 */
 export function resolveBasePage(plan: Pick<FloorPlanRecord, "basePage">): number {
   return plan.basePage && plan.basePage > 0 ? plan.basePage : 1;
 }
 
-/** 標註／比例換算用的座標系尺寸（優先基準頁鎖定值） */
+/** 標註／比例換算用的全案共用座標系尺寸 */
 export function resolveCoordSize(
   plan: Pick<
     FloorPlanRecord,

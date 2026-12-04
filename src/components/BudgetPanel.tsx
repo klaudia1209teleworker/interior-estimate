@@ -2,15 +2,20 @@
 
 import type { AreaSummary, ProjectRecord } from "@/lib/types";
 import { formatTwd } from "@/lib/units";
-import { buildBudgetRows, paymentTotals } from "@/lib/work";
+import {
+  buildBudgetRows,
+  paymentTotals,
+  type WorkSpaceOption,
+} from "@/lib/work";
 
 interface Props {
   project: ProjectRecord;
   summary: AreaSummary | null;
+  spaces?: WorkSpaceOption[];
 }
 
-export function BudgetPanel({ project, summary }: Props) {
-  const rows = buildBudgetRows(project, summary);
+export function BudgetPanel({ project, summary, spaces }: Props) {
+  const rows = buildBudgetRows(project, summary, spaces);
   const { receivable, received, unpaid } = paymentTotals(project, summary);
   const totalDays = project.workItems.reduce(
     (s, it) => s + Math.max(0, it.durationDays),

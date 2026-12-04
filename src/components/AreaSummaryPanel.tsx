@@ -13,35 +13,28 @@ function RegionList({
   if (summary.regions.length === 0) {
     return (
       <p className="text-[11px] text-slate-600">
-        尚無鎖定識別區。請微調紫框後按「鎖定」；地板面積只認區內牆線閉合。
+        尚無鎖定空間。請完成步驟2（從辨識產空間或＋空間）並鎖定；地板只依鎖定綠框多邊形計算。
       </p>
     );
   }
   return (
-    <ul className="space-y-1.5 rounded border border-violet-200 bg-violet-50/60 px-2 py-2">
+    <ul className="space-y-1.5 rounded border border-emerald-200 bg-emerald-50/60 px-2 py-2">
       {summary.regions.map((r, i) => (
         <li
           key={r.floorId}
           className="flex items-start justify-between gap-2 text-[11px]"
         >
           <div className="min-w-0 text-slate-800">
-            <span className="font-medium">{r.label ?? `區域 ${i + 1}`}</span>
+            <span className="font-medium">{r.label ?? `空間 ${i + 1}`}</span>
             <span className="ml-1 text-slate-500">
-              · {r.wallCount} 段牆
-              {r.closed ? "" : " · 未閉合"}
+              · 綁定 {r.wallCount} 段牆
             </span>
           </div>
           <div className="shrink-0 text-right tabular-nums text-slate-900">
-            {r.closed ? (
-              <>
-                {formatM2(r.areaM2, lengthDecimals)} m²
-                <div className="text-[10px] text-slate-600">
-                  {formatPing(r.areaPing, lengthDecimals)} 坪
-                </div>
-              </>
-            ) : (
-              <span className="text-amber-800">—</span>
-            )}
+            {formatM2(r.areaM2, lengthDecimals)} m²
+            <div className="text-[10px] text-slate-600">
+              {formatPing(r.areaPing, lengthDecimals)} 坪
+            </div>
           </div>
         </li>
       ))}
@@ -146,17 +139,17 @@ export function AreaSummaryPanel({
       <h2 className="text-sm font-semibold text-slate-800">面積彙總</h2>
       {scaleSource === "none" && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-800">
-          尚未完成圖面基本資料，面積暫為 0。請先於「圖面基本資料」分頁填紙幅與繪圖比例。
+          尚未完成圖面資料，面積暫為 0。請先於「圖面資料」分頁填紙幅與繪圖比例。
         </p>
       )}
       {scaleSource === "drawingMeta" && (
         <p className="rounded border border-slate-300 bg-slate-50 px-2 py-1.5 text-[11px] text-slate-700">
-          換算來源：紙幅＋繪圖比例。可用「比例尺」工具兩點量測做覆寫校正。
+          換算來源：紙幅＋繪圖比例（於「圖面資料」設定）。
         </p>
       )}
       {scaleSource === "manual" && (
         <div className="rounded border border-sky-200 bg-sky-50 px-2 py-1.5 text-[11px] text-sky-900">
-          換算來源：手動兩點比例尺（覆寫中）
+          換算來源：手動比例尺覆寫（可於「圖面資料」清除）
           {onClearManualScale && (
             <button
               type="button"
@@ -170,13 +163,13 @@ export function AreaSummaryPanel({
       )}
       {draftCount > 0 && (
         <div className="flex flex-wrap gap-2 rounded border border-sky-200 bg-sky-50 px-2 py-1.5 text-xs text-sky-900">
-          <span>{draftCount} 筆自動草稿待確認</span>
+          <span>{draftCount} 筆自動草稿待確認（確認牆＝鎖定並計入彙總）</span>
           <button
             type="button"
             className="underline hover:text-sky-950"
             onClick={onConfirmDrafts}
           >
-            全部確認
+            全部確認並鎖定
           </button>
           <button
             type="button"
@@ -190,27 +183,30 @@ export function AreaSummaryPanel({
       {summary && (
         <div>
           <Row
-            label="一般牆"
-            m2={summary.interiorWallM2}
-            ping={summary.interiorWallPing}
-            overridden={summary.usedOverrides.interiorWall}
+            label="全案牆面積"
+            m2={summary.interiorWallM2 + summary.exteriorWallM2}
+            ping={summary.interiorWallPing + summary.exteriorWallPing}
+            overridden={
+              summary.usedOverrides.interiorWall ||
+              summary.usedOverrides.exteriorWall
+            }
             lengthDecimals={lengthDecimals}
             onOverride={(v) =>
-              onOverridesChange({ ...annotation.overrides, interiorWallM2: v })
+              onOverridesChange({
+                ...annotation.overrides,
+                interiorWallM2: v,
+                exteriorWallM2: undefined,
+              })
             }
           />
+          <p className="border-b border-slate-200 py-1.5 text-[11px] text-slate-600">
+            全案牆長{" "}
+            <span className="tabular-nums font-medium text-slate-900">
+              {formatM2(summary.wallLengthM, lengthDecimals)} m
+            </span>
+          </p>
           <Row
-            label="主牆"
-            m2={summary.exteriorWallM2}
-            ping={summary.exteriorWallPing}
-            overridden={summary.usedOverrides.exteriorWall}
-            lengthDecimals={lengthDecimals}
-            onOverride={(v) =>
-              onOverridesChange({ ...annotation.overrides, exteriorWallM2: v })
-            }
-          />
-          <Row
-            label="地板（鎖定區牆線閉合）"
+            label="地板（鎖定空間多邊形）"
             m2={summary.floorM2}
             ping={summary.floorPing}
             overridden={summary.usedOverrides.floor}
@@ -221,17 +217,45 @@ export function AreaSummaryPanel({
           />
         </div>
       )}
+      {summary && (summary.spaceWallGroups?.length ?? 0) > 0 && (
+        <div className="space-y-1">
+          <h3 className="text-xs font-semibold text-slate-800">
+            各空間群組牆長／牆面積
+          </h3>
+          <ul className="space-y-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-2">
+            {(summary.spaceWallGroups ?? []).map((g) => (
+              <li
+                key={g.spaceId ?? "__unassigned__"}
+                className="flex items-start justify-between gap-2 text-[11px]"
+              >
+                <div className="min-w-0 text-slate-800">
+                  <span className="font-medium">{g.label}</span>
+                  <span className="ml-1 text-slate-500">
+                    · {g.wallCount} 段
+                  </span>
+                </div>
+                <div className="shrink-0 text-right tabular-nums text-slate-900">
+                  {formatM2(g.lengthM, lengthDecimals)} m
+                  <div className="text-[10px] text-slate-600">
+                    {formatM2(g.wallM2, lengthDecimals)} m² ·{" "}
+                    {formatPing(g.wallPing, lengthDecimals)} 坪
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {summary && !summary.usedOverrides.floor && (
         <div className="space-y-1">
           <h3 className="text-xs font-semibold text-slate-800">
-            鎖定區域地板
+            鎖定空間地板
           </h3>
           <RegionList summary={summary} lengthDecimals={lengthDecimals} />
         </div>
       )}
       <p className="text-[10px] text-slate-500">
-        牆面積＝確認長度×牆高加總。地板＝**鎖定**紫框內牆線閉合成多邊形之面積（框本身不計）；未閉合顯示
-        —。坪＝m²÷3.305785。
+        牆面積＝鎖定牆長×牆高（可依空間分組；舊確認牆相容）。地板＝鎖定綠框多邊形（與牆脫鉤）。坪＝m²÷3.305785。
       </p>
     </section>
   );

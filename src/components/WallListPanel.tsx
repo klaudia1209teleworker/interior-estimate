@@ -2,37 +2,35 @@
 
 import { useEffect, useRef } from "react";
 import {
+  isGroupFloor,
   wallLengthM,
   wallScaledLengthM,
 } from "@/lib/area";
-import type { AnnotationRecord, WallKind, WallSegment } from "@/lib/types";
+import type { AnnotationRecord, WallSegment } from "@/lib/types";
 import { formatM2 } from "@/lib/units";
 
 interface Props {
   annotation: AnnotationRecord | null;
   metersPerPixel: number | null;
   selectedWallId: string | null;
+  selectedFloorId?: string | null;
   /** 長度顯示小數位數（來自 drawingMeta） */
   lengthDecimals?: 2 | 3;
-  canAdd?: boolean;
-  onAddWall?: (kind: WallKind) => void;
   onSelectWall: (id: string | null) => void;
   onWallsChange: (walls: WallSegment[]) => void;
-}
-
-function kindLabel(kind: WallSegment["kind"]): string {
-  return kind === "exterior" ? "主牆" : "一般牆";
+  /** 步驟3：依空間邊界建牆 */
+  onBuildFromSpaces?: () => void;
 }
 
 export function WallListPanel({
   annotation,
   metersPerPixel,
   selectedWallId,
+  selectedFloorId = null,
   lengthDecimals = 2,
-  canAdd = false,
-  onAddWall,
   onSelectWall,
   onWallsChange,
+  onBuildFromSpaces,
 }: Props) {
   const fmt = (n: number) => formatM2(n, lengthDecimals);
   const itemRefs = useRef<Map<string, HTMLLIElement>>(new Map());
@@ -46,25 +44,29 @@ export function WallListPanel({
   if (!annotation) {
     return (
       <section>
-        <h2 className="text-sm font-semibold text-slate-800">牆段長度</h2>
-        <p className="mt-2 text-xs text-slate-500">上傳並劃牆後顯示各段長度</p>
+        <h2 className="text-sm font-semibold text-slate-800">牆段</h2>
+        <p className="mt-2 text-xs text-slate-500">上傳並劃牆後顯示各段長度／面積</p>
       </section>
     );
   }
 
   const ann = annotation;
   const walls = ann.walls.filter((w) => !w.alignGuide);
+  const spaces = ann.floors.filter(
+    (f) => isGroupFloor(f) && f.points.length >= 3,
+  );
+
+  function spaceLabel(spaceId: string | undefined): string {
+    if (!spaceId) return "未歸屬";
+    const s = spaces.find((f) => f.id === spaceId);
+    return s?.label ?? "（已刪空間）";
+  }
 
   /** 更新時保留對齊輔助線，勿只用內容牆覆寫整份 walls */
   function patchWall(id: string, patch: Partial<WallSegment>) {
     onWallsChange(
       ann.walls.map((w) => (w.id === id ? { ...w, ...patch } : w)),
     );
-  }
-
-  function setKind(id: string, kind: WallKind) {
-    patchWall(id, { kind });
-    onSelectWall(id);
   }
 
   function removeWall(id: string) {
@@ -74,36 +76,29 @@ export function WallListPanel({
 
   return (
     <section className="space-y-2">
-      <h2 className="text-sm font-semibold text-slate-800">牆段長度</h2>
-      <p className="text-[11px] leading-relaxed text-slate-600">
-        可由此新增線條（出現在圖心，再拖到定位）；圖上點選會同步選中此處。可切換主牆（紅）／一般牆（藍）。
-      </p>
-      <div className="flex flex-wrap gap-1.5">
-        <button
-          type="button"
-          disabled={!canAdd || !onAddWall}
-          className="rounded border border-red-700 bg-red-700 px-2 py-1 text-[11px] font-medium text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-40"
-          onClick={() => onAddWall?.("exterior")}
-        >
-          ＋ 新增主牆（紅）
-        </button>
-        <button
-          type="button"
-          disabled={!canAdd || !onAddWall}
-          className="rounded border border-blue-700 bg-blue-700 px-2 py-1 text-[11px] font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-40"
-          onClick={() => onAddWall?.("interior")}
-        >
-          ＋ 新增一般牆（藍）
-        </button>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-slate-800">牆段</h2>
+        {onBuildFromSpaces && (
+          <button
+            type="button"
+            className="shrink-0 rounded border border-slate-700 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-900 hover:bg-slate-100"
+            onClick={onBuildFromSpaces}
+          >
+            依空間建牆
+          </button>
+        )}
       </div>
+      <p className="text-[11px] leading-relaxed text-slate-600">
+        鎖定後計入彙總且不可拖移／改端點（對齊空間鎖定）。可歸屬空間；選牆／選空間聯動高亮。
+      </p>
       {metersPerPixel == null && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
-          尚未有比例時僅能手動輸入長度；完成圖面基本資料或比例尺後可自動推算。
+          尚未有比例時僅能手動輸入長度；完成圖面資料後可自動推算。
         </p>
       )}
       {walls.length === 0 ? (
         <p className="text-xs text-slate-600">
-          尚無牆段。請按上方新增，或用工具列主牆／一般牆在圖上拖曳畫線。
+          尚無牆段。請「依空間建牆」或「＋牆線」。
         </p>
       ) : (
         <ul className="space-y-2">
@@ -112,8 +107,11 @@ export function WallListPanel({
             const confirmed = wallLengthM(w, metersPerPixel);
             const overridden = w.lengthOverrideM != null && w.lengthOverrideM > 0;
             const selected = selectedWallId === w.id;
+            const linked =
+              selectedFloorId != null && w.spaceId === selectedFloorId;
             const area =
               confirmed != null ? confirmed * w.heightM : null;
+            const locked = Boolean(w.locked);
             return (
               <li
                 key={w.id}
@@ -122,9 +120,11 @@ export function WallListPanel({
                   else itemRefs.current.delete(w.id);
                 }}
                 className={`rounded-md border px-2 py-2 ${
-                  selected
+                  selected || linked
                     ? "border-teal-600 bg-teal-50 ring-1 ring-teal-600/30"
-                    : "border-slate-200 bg-slate-50"
+                    : locked
+                      ? "border-slate-400 bg-slate-100"
+                      : "border-slate-200 bg-slate-50"
                 }`}
               >
                 <button
@@ -135,55 +135,49 @@ export function WallListPanel({
                   }
                 >
                   <span className="text-xs font-semibold text-slate-900">
-                    <span
-                      className={
-                        w.kind === "exterior" ? "text-red-700" : "text-blue-700"
-                      }
-                    >
-                      {kindLabel(w.kind)}
-                    </span>{" "}
-                    #{index + 1}
-                    {w.draft ? (
+                    <span className="text-slate-700">牆</span> #{index + 1}
+                    {locked ? (
+                      <span className="ml-1 font-normal text-slate-800">
+                        （已鎖定）
+                      </span>
+                    ) : w.draft ? (
                       <span className="ml-1 font-normal text-sky-700">
                         （草稿）
                       </span>
                     ) : null}
+                    <span className="ml-1 font-normal text-emerald-800">
+                      · {spaceLabel(w.spaceId)}
+                    </span>
                   </span>
                   <span className="text-[10px] text-slate-500">
                     {selected ? "收合" : "選取"}
                   </span>
                 </button>
 
-                <div
-                  className="mt-2 flex flex-wrap gap-1"
-                  role="group"
-                  aria-label="牆類型"
-                >
-                  <button
-                    type="button"
-                    className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
-                      w.kind === "exterior"
-                        ? "border-red-700 bg-red-700 text-white"
-                        : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
-                    }`}
-                    onClick={() => setKind(w.id, "exterior")}
-                  >
-                    主牆（紅）
-                  </button>
-                  <button
-                    type="button"
-                    className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
-                      w.kind === "interior"
-                        ? "border-blue-700 bg-blue-700 text-white"
-                        : "border-slate-300 bg-white text-slate-800 hover:bg-slate-100"
-                    }`}
-                    onClick={() => setKind(w.id, "interior")}
-                  >
-                    一般牆（藍）
-                  </button>
-                </div>
-
                 <div className="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5 text-xs">
+                  <label className="text-slate-600" htmlFor={`space-${w.id}`}>
+                    歸屬空間
+                  </label>
+                  <select
+                    id={`space-${w.id}`}
+                    className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
+                    value={w.spaceId ?? ""}
+                    disabled={locked}
+                    onFocus={() => onSelectWall(w.id)}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      patchWall(w.id, {
+                        spaceId: v === "" ? undefined : v,
+                      });
+                    }}
+                  >
+                    <option value="">未歸屬</option>
+                    {spaces.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label ?? "空間"}
+                      </option>
+                    ))}
+                  </select>
                   <span className="text-slate-600">推算</span>
                   <span className="tabular-nums text-slate-800">
                     {scaled != null ? `${fmt(scaled)} m` : "—"}
@@ -198,7 +192,8 @@ export function WallListPanel({
                       min={0}
                       step={lengthDecimals === 3 ? "0.001" : "0.01"}
                       inputMode="decimal"
-                      className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 tabular-nums text-slate-900"
+                      disabled={locked}
+                      className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 tabular-nums text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
                       placeholder={
                         scaled != null ? fmt(scaled) : "公尺"
                       }
@@ -230,7 +225,8 @@ export function WallListPanel({
                       type="number"
                       min={0}
                       step="0.1"
-                      className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 tabular-nums text-slate-900"
+                      disabled={locked}
+                      className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 tabular-nums text-slate-900 disabled:bg-slate-100 disabled:text-slate-500"
                       value={w.heightM}
                       onFocus={() => onSelectWall(w.id)}
                       onChange={(e) => {
@@ -242,9 +238,12 @@ export function WallListPanel({
                     />
                     <span className="shrink-0 text-slate-600">m</span>
                   </div>
-                  <span className="text-slate-600">面積</span>
+                  <span className="text-slate-600">牆面積</span>
                   <span className="tabular-nums text-slate-900">
                     {area != null ? `${fmt(area)} m²` : "—"}
+                    <span className="ml-1 text-[10px] text-slate-500">
+                      （長×高）
+                    </span>
                     {overridden && (
                       <span className="ml-1 text-[10px] text-amber-700">
                         已覆寫長度
@@ -253,7 +252,7 @@ export function WallListPanel({
                   </span>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {overridden && (
+                  {!locked && overridden && (
                     <button
                       type="button"
                       className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] text-slate-700 hover:bg-slate-100"
@@ -266,11 +265,36 @@ export function WallListPanel({
                   )}
                   <button
                     type="button"
-                    className="rounded border border-rose-300 bg-white px-1.5 py-0.5 text-[10px] text-rose-800 hover:bg-rose-50"
-                    onClick={() => removeWall(w.id)}
+                    className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                      locked
+                        ? "border-slate-400 bg-white text-slate-800 hover:bg-slate-50"
+                        : "border-slate-700 bg-slate-800 text-white hover:bg-slate-900"
+                    }`}
+                    title={
+                      locked
+                        ? "解除鎖定後可拖移／改端點；暫不計入彙總"
+                        : "鎖定後計入彙總，不可拖移／改端點"
+                    }
+                    onClick={() =>
+                      patchWall(
+                        w.id,
+                        locked
+                          ? { locked: false }
+                          : { locked: true, draft: false },
+                      )
+                    }
                   >
-                    刪除
+                    {locked ? "解除鎖定" : "鎖定"}
                   </button>
+                  {!locked && (
+                    <button
+                      type="button"
+                      className="rounded border border-rose-300 bg-white px-1.5 py-0.5 text-[10px] text-rose-800 hover:bg-rose-50"
+                      onClick={() => removeWall(w.id)}
+                    >
+                      刪除
+                    </button>
+                  )}
                 </div>
               </li>
             );
@@ -279,7 +303,7 @@ export function WallListPanel({
       )}
       {walls.length > 0 && (
         <p className="text-[10px] text-slate-500">
-          共 {walls.length} 段 · 確認長度加總後計入面積彙總（草稿需先確認）
+          共 {walls.length} 段 · 鎖定牆才計入彙總（長×高）；可依空間群組查看
         </p>
       )}
     </section>

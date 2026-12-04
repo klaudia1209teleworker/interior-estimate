@@ -1,76 +1,82 @@
 /**
- * 圖面辨識（本機演算）：將 CAD 匯出之點陣／PDF 平面圖還原為可編輯的
- * CAD 式線條與標示（牆線、長度、紫色識別區），供人工微調——不是亂切碎小區塊。
+ * 圖面辨識（本機演算）— 三步流程之「步驟 1」：
+ * 只產出紫色識別區（可微調）；不上傳、無需 API key。
  *
- * UI 按鈕：「圖面辨識」。不上傳、無需 API key。
+ * 步驟 2 空間、步驟 3 牆面另由 UI 動作產生（勿在此一次塞綠框＋牆）。
  *
- * 目標：
- * 1. 紫色識別區＝房間／區域範圍（宜大、貼牆；框僅分組）
- * 2. 牆線草稿（紅＝主牆 exterior、藍＝一般牆 interior；長度可覆寫）
- * 3. 未識別者由人工「主牆／一般牆／地板」補線與補長度
- *
- * 可調參數集中於 HEURISTIC；勿大翻架構。
+ * 可調參數集中於 HEURISTIC。
  */
-import { wallInLockedRegions } from "./area";
+import { isRecognitionFloor } from "./area";
 import type { FloorPolygon, Point, WallSegment } from "./types";
 import { newId } from "./units";
 
 export interface AutoDraftResult {
+  /** 步驟 1 固定為空；牆改由「依空間建牆」或「＋牆線」 */
   walls: WallSegment[];
+  /** 僅紫識別區 */
   floors: FloorPolygon[];
   note: string;
 }
 
 /**
- * 啟發式可調門檻（依 public/sample-floorplan.pdf 微調，2026-12-03）。
- * 牆：提高顆粒度（更細、少漏線）；識別區仍宜大、勿碎格；鎖定後才計地板。
- * 牆語意：exterior＝主牆（紅）、interior＝一般牆（藍）。
+ * 啟發式可調門檻。
+ * 步驟 1／2：以「房間尺度」切軸對齊框；可用已標綠框校準面積／邊長帶。
+ * 不產生牆。
  */
 export const HEURISTIC = {
-  /** 降採樣最大邊（提高以保留細線；sample 約 4× 牆段） */
   maxSide: 1400,
-  /** 邊緣強度百分位（越低抓越多線） */
-  edgePercentile: 0.78,
-  /** 邊緣強度下限 */
-  minEdgeMag: 20,
-  /** 最短牆線：相對短邊比例 */
-  minLineLenRatio: 0.028,
-  /** 最短牆線：絕對像素下限（降採樣座標） */
-  minLineLenPx: 12,
-  /** 掃描步距（1＝逐列／逐行，少漏細線） */
+  edgePercentile: 0.8,
+  minEdgeMag: 24,
+  minLineLenRatio: 0.035,
+  minLineLenPx: 16,
   scanStep: 1,
-  /** 掃描時允許的邊緣斷點（抗鋸齒／虛線牆） */
   runGapTol: 2,
-  /** 合併共線容差（軸向偏移；略收以保留近距平行牆） */
-  mergeAxisTol: 5,
-  /** 合併共線容差（端點／重疊） */
-  mergeEndTol: 16,
-  /** 共線延伸銜接間隙 */
-  linkGap: 14,
-  /** 輸出牆段上限 */
-  maxWalls: 100,
-  /** 輸出識別區上限：寧少勿碎 */
-  maxFloors: 6,
-  /** 房間相對圖幅面積下限／上限（拒絕碎小格） */
-  minFloorAreaRatio: 0.06,
-  maxFloorAreaRatio: 0.78,
-  /** 房間最短邊：相對圖幅短邊 */
-  minFloorSideRatio: 0.14,
-  /** 主牆判定：距圖邊比例 */
+  mergeAxisTol: 6,
+  mergeEndTol: 20,
+  linkGap: 16,
+  maxWalls: 80,
   borderMargin: 0.08,
-  /** 找房間時邊線覆蓋率門檻（略降以利大框） */
-  roomEdgeCover: 0.42,
-  /** 至少幾條邊達覆蓋門檻 */
-  roomMinStrongEdges: 2,
-  /** X／Y 軸線叢集容差（略收配合細牆；區域仍受 maxFloors 限制） */
-  clusterTol: 12,
+
+  /** 房間尺度結構線（比早期「少而大」更貼空間） */
+  roomMinLineLenRatio: 0.045,
+  roomMinLineLenPx: 28,
+  roomClusterTol: 26,
+  roomMaxFloors: 18,
+  /** 無對照綠框時的預設面積比（相對頁面） */
+  roomMinFloorAreaRatio: 0.012,
+  roomMaxFloorAreaRatio: 0.32,
+  roomMinFloorSideRatio: 0.055,
+  roomEdgeCover: 0.38,
+  roomMinStrongEdges: 3,
+  /** 與過大框重疊時，寧可保留較小且邊覆蓋較佳者 */
+  roomContainIoU: 0.55,
+  roomOverlapIoU: 0.32,
+  /** 有對照綠框時：目標面積帶（相對中位綠框） */
+  refAreaMinFactor: 0.4,
+  refAreaMaxFactor: 2.8,
+  refSideMinFactor: 0.45,
+  refSideMaxFactor: 2.4,
+  /** 後備單一大區上限（避免整頁誤區） */
+  fallbackMaxAreaRatio: 0.55,
+} as const;
+
+/** @deprecated 相容舊名；請用 room* */
+export const HEURISTIC_LEGACY_ALIASES = {
+  coarseMinLineLenRatio: HEURISTIC.roomMinLineLenRatio,
+  coarseMinLineLenPx: HEURISTIC.roomMinLineLenPx,
+  coarseClusterTol: HEURISTIC.roomClusterTol,
+  coarseMaxFloors: HEURISTIC.roomMaxFloors,
+  coarseMinFloorAreaRatio: HEURISTIC.roomMinFloorAreaRatio,
+  coarseMaxFloorAreaRatio: HEURISTIC.roomMaxFloorAreaRatio,
+  coarseMinFloorSideRatio: HEURISTIC.roomMinFloorSideRatio,
+  coarseRoomEdgeCover: HEURISTIC.roomEdgeCover,
+  coarseRoomMinStrongEdges: HEURISTIC.roomMinStrongEdges,
 } as const;
 
 function luminance(r: number, g: number, b: number): number {
   return 0.299 * r + 0.587 * g + 0.114 * b;
 }
 
-/** 將影像縮到最大邊 maxSide 以加速 */
 function downsample(
   source: ImageData,
   maxSide: number,
@@ -107,7 +113,6 @@ function toGray(img: ImageData): Float32Array {
   return out;
 }
 
-/** Sobel 梯度強度 */
 function sobelMagnitude(
   gray: Float32Array,
   width: number,
@@ -158,7 +163,6 @@ function lineLen(l: LineCandidate): number {
   return Math.hypot(l.x2 - l.x1, l.y2 - l.y1);
 }
 
-/** 在邊緣圖上掃描水平／垂直長線段（允許短斷點以減少漏線） */
 function extractOrthoLines(
   mag: Float32Array,
   width: number,
@@ -211,7 +215,6 @@ function extractOrthoLines(
     }
   }
 
-  // 水平
   for (let y = 2; y < height - 2; y += step) {
     let runStart = -1;
     let runEnd = -1;
@@ -241,7 +244,6 @@ function extractOrthoLines(
     if (runStart >= 0) flushH(y, runStart, runEnd, runScore);
   }
 
-  // 垂直
   for (let x = 2; x < width - 2; x += step) {
     let runStart = -1;
     let runEnd = -1;
@@ -275,7 +277,6 @@ function extractOrthoLines(
   return lines;
 }
 
-/** 合併近似重複線，並把共線近接段接成更長牆 */
 function mergeAndLink(lines: LineCandidate[]): LineCandidate[] {
   const axisTol = HEURISTIC.mergeAxisTol;
   const endTol = HEURISTIC.mergeEndTol;
@@ -317,7 +318,6 @@ function mergeAndLink(lines: LineCandidate[]): LineCandidate[] {
       }
       if (!merged) out.push({ ...line });
     }
-    // 去近重複
     const kept: LineCandidate[] = [];
     for (const line of out) {
       const dup = kept.some(
@@ -407,39 +407,184 @@ function edgeCoverage(
   return Math.min(1, covered / span);
 }
 
-/** 由正交牆線推較大軸對齊區域綠框（貼牆；拒絕碎小格） */
-function findRoomFloors(
+type RoomCand = {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  area: number;
+  coverSum: number;
+  strong: number;
+  score: number;
+};
+
+type RoomFindParams = {
+  minAreaRatio: number;
+  maxAreaRatio: number;
+  minSideRatio: number;
+  maxRooms: number;
+  clusterTol: number;
+  edgeCover: number;
+  minStrongEdges: number;
+  minLineLenRatio: number;
+  minLineLenPx: number;
+  targetAreaRatio: number | null;
+};
+
+function polygonBBox(points: Point[]): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  area: number;
+  side: number;
+} | null {
+  if (points.length < 3) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of points) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  const w = maxX - minX;
+  const h = maxY - minY;
+  if (w < 1 || h < 1) return null;
+  return { minX, minY, maxX, maxY, area: w * h, side: Math.min(w, h) };
+}
+
+function median(nums: number[]): number {
+  if (nums.length === 0) return 0;
+  const s = [...nums].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+}
+
+/** 以已標綠框校準房間面積／邊長帶（對照本機標注，不上傳） */
+function calibrateRoomParams(
+  referenceSpaces: FloorPolygon[] | undefined,
+  sourceWidth: number,
+  sourceHeight: number,
+  scale: number,
+): RoomFindParams {
+  const pageAreaSrc = Math.max(1, sourceWidth * sourceHeight);
+  const refs = (referenceSpaces ?? [])
+    .map((f) => polygonBBox(f.points))
+    .filter((b): b is NonNullable<typeof b> => b != null);
+  if (refs.length === 0) {
+    return {
+      minAreaRatio: HEURISTIC.roomMinFloorAreaRatio,
+      maxAreaRatio: HEURISTIC.roomMaxFloorAreaRatio,
+      minSideRatio: HEURISTIC.roomMinFloorSideRatio,
+      maxRooms: HEURISTIC.roomMaxFloors,
+      clusterTol: HEURISTIC.roomClusterTol,
+      edgeCover: HEURISTIC.roomEdgeCover,
+      minStrongEdges: HEURISTIC.roomMinStrongEdges,
+      minLineLenRatio: HEURISTIC.roomMinLineLenRatio,
+      minLineLenPx: HEURISTIC.roomMinLineLenPx,
+      targetAreaRatio: null,
+    };
+  }
+  const areaRatios = refs.map((b) => b.area / pageAreaSrc);
+  const sideRatios = refs.map(
+    (b) => b.side / Math.min(sourceWidth, sourceHeight),
+  );
+  const medArea = median(areaRatios);
+  const medSide = median(sideRatios);
+  return {
+    minAreaRatio: Math.max(
+      0.004,
+      medArea * HEURISTIC.refAreaMinFactor,
+    ),
+    maxAreaRatio: Math.min(
+      0.45,
+      Math.max(medArea * HEURISTIC.refAreaMaxFactor, medArea * 1.2),
+    ),
+    minSideRatio: Math.max(
+      0.03,
+      medSide * HEURISTIC.refSideMinFactor,
+    ),
+    maxRooms: Math.min(
+      28,
+      Math.max(HEURISTIC.roomMaxFloors, refs.length + 6),
+    ),
+    // 對照越多，軸叢集略收，貼合既有邊界
+    clusterTol: Math.max(
+      14,
+      HEURISTIC.roomClusterTol - Math.min(10, refs.length),
+    ),
+    edgeCover: HEURISTIC.roomEdgeCover,
+    minStrongEdges: HEURISTIC.roomMinStrongEdges,
+    minLineLenRatio: HEURISTIC.roomMinLineLenRatio,
+    minLineLenPx: Math.max(
+      18,
+      Math.round(HEURISTIC.roomMinLineLenPx * scale),
+    ),
+    targetAreaRatio: medArea,
+  };
+}
+
+function candIoU(a: RoomCand, b: RoomCand): number {
+  const ix = Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX));
+  const iy = Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+  const inter = ix * iy;
+  if (inter <= 0) return 0;
+  return inter / (a.area + b.area - inter);
+}
+
+function candContainment(inner: RoomCand, outer: RoomCand): number {
+  const ix = Math.max(
+    0,
+    Math.min(inner.maxX, outer.maxX) - Math.max(inner.minX, outer.minX),
+  );
+  const iy = Math.max(
+    0,
+    Math.min(inner.maxY, outer.maxY) - Math.max(inner.minY, outer.minY),
+  );
+  const inter = ix * iy;
+  return inter / Math.max(1, inner.area);
+}
+
+/**
+ * 軸對齊房間候選（紫識別／綠空間共用）。
+ * 偏好邊覆蓋佳、尺度接近對照的框；抑制碎塊與過大誤區。
+ */
+function findOrthoRoomCandidates(
   lines: LineCandidate[],
   width: number,
   height: number,
-  invScale: number,
-): FloorPolygon[] {
-  const hLines = lines.filter((l) => l.orient === "h");
-  const vLines = lines.filter((l) => l.orient === "v");
+  params: RoomFindParams,
+  clip?: { minX: number; minY: number; maxX: number; maxY: number },
+): RoomCand[] {
+  const minLen = Math.max(
+    params.minLineLenPx,
+    Math.floor(Math.min(width, height) * params.minLineLenRatio),
+  );
+  const structural = lines.filter((l) => lineLen(l) >= minLen);
+  const hLines = structural.filter((l) => l.orient === "h");
+  const vLines = structural.filter((l) => l.orient === "v");
   if (hLines.length < 2 || vLines.length < 2) return [];
 
-  const ys = clusterAxes(
+  let ys = clusterAxes(
     hLines.map((l) => l.y1),
-    HEURISTIC.clusterTol,
+    params.clusterTol,
   );
-  const xs = clusterAxes(
+  let xs = clusterAxes(
     vLines.map((l) => l.x1),
-    HEURISTIC.clusterTol,
+    params.clusterTol,
   );
+  if (clip) {
+    ys = ys.filter((y) => y >= clip.minY - 2 && y <= clip.maxY + 2);
+    xs = xs.filter((x) => x >= clip.minX - 2 && x <= clip.maxX + 2);
+  }
   if (ys.length < 2 || xs.length < 2) return [];
 
   const pageArea = width * height;
-  const minSide = Math.min(width, height) * HEURISTIC.minFloorSideRatio;
-  type Cand = {
-    minX: number;
-    minY: number;
-    maxX: number;
-    maxY: number;
-    area: number;
-    score: number;
-  };
-  const cands: Cand[] = [];
-  const coverTol = HEURISTIC.clusterTol + 3;
+  const minSide = Math.min(width, height) * params.minSideRatio;
+  const cands: RoomCand[] = [];
+  const coverTol = params.clusterTol + 4;
 
   for (let i = 0; i < ys.length; i++) {
     for (let j = i + 1; j < ys.length; j++) {
@@ -451,12 +596,21 @@ function findRoomFloors(
           const minX = xs[a];
           const maxX = xs[b];
           if (maxX - minX < minSide) continue;
+          if (clip) {
+            const cx = (minX + maxX) / 2;
+            const cy = (minY + maxY) / 2;
+            if (
+              cx < clip.minX ||
+              cx > clip.maxX ||
+              cy < clip.minY ||
+              cy > clip.maxY
+            ) {
+              continue;
+            }
+          }
           const area = (maxX - minX) * (maxY - minY);
           const ratio = area / pageArea;
-          if (
-            ratio < HEURISTIC.minFloorAreaRatio ||
-            ratio > HEURISTIC.maxFloorAreaRatio
-          ) {
+          if (ratio < params.minAreaRatio || ratio > params.maxAreaRatio) {
             continue;
           }
           const top = edgeCoverage("h", minY, minX, maxX, hLines, coverTol);
@@ -464,78 +618,127 @@ function findRoomFloors(
           const left = edgeCoverage("v", minX, minY, maxY, vLines, coverTol);
           const right = edgeCoverage("v", maxX, minY, maxY, vLines, coverTol);
           const edges = [top, bottom, left, right];
-          const strong = edges.filter(
-            (c) => c >= HEURISTIC.roomEdgeCover,
-          ).length;
-          if (strong < HEURISTIC.roomMinStrongEdges) continue;
-          // 面積權重大，偏好大區域而非碎格
+          const strong = edges.filter((c) => c >= params.edgeCover).length;
+          if (strong < params.minStrongEdges) continue;
           const coverSum = edges.reduce((s, c) => s + c, 0);
-          const score = area * (0.55 + 0.45 * (coverSum / 4));
-          cands.push({ minX, minY, maxX, maxY, area, score });
+          // 尺度貼近對照中位；邊覆蓋權重大，面積權重小（避免過大誤區得分高）
+          let scaleFit = 1;
+          if (params.targetAreaRatio != null && params.targetAreaRatio > 0) {
+            const rel = ratio / params.targetAreaRatio;
+            scaleFit = rel >= 1 ? 1 / rel : rel;
+            scaleFit = Math.max(0.25, Math.min(1, scaleFit));
+          } else {
+            // 無對照：中段面積略加分，極大框降分
+            const mid = Math.sqrt(
+              params.minAreaRatio * params.maxAreaRatio,
+            );
+            const rel = ratio / Math.max(mid, 1e-6);
+            scaleFit = rel >= 1 ? 1 / Math.min(rel, 3) : rel;
+            scaleFit = Math.max(0.3, Math.min(1, scaleFit));
+          }
+          const score =
+            (0.55 * (coverSum / 4) + 0.25 * (strong / 4) + 0.2 * scaleFit) *
+            (0.85 + 0.15 * scaleFit);
+          cands.push({
+            minX,
+            minY,
+            maxX,
+            maxY,
+            area,
+            coverSum,
+            strong,
+            score,
+          });
         }
       }
     }
   }
 
-  // 大區域優先
-  cands.sort((a, b) => b.score - a.score || b.area - a.area);
-
-  const picked: Cand[] = [];
+  cands.sort(
+    (a, b) =>
+      b.score - a.score || b.strong - a.strong || a.area - b.area,
+  );
+  const picked: RoomCand[] = [];
   for (const c of cands) {
-    const suppressed = picked.some((p) => {
-      const ix = Math.max(
-        0,
-        Math.min(c.maxX, p.maxX) - Math.max(c.minX, p.minX),
-      );
-      const iy = Math.max(
-        0,
-        Math.min(c.maxY, p.maxY) - Math.max(c.minY, p.minY),
-      );
-      const inter = ix * iy;
-      if (inter <= 0) return false;
-      // 與已選大框高度重疊，或幾乎被大框包住 → 丟棄碎／內嵌小框
-      const overlapSmall = inter / c.area;
-      const overlapLarge = inter / p.area;
-      return overlapSmall > 0.45 || overlapLarge > 0.55;
-    });
+    let suppressed = false;
+    for (const p of picked) {
+      const iou = candIoU(c, p);
+      if (iou >= HEURISTIC.roomOverlapIoU) {
+        suppressed = true;
+        break;
+      }
+      // 大框幾乎包住已選小框 → 視為過大誤區
+      if (
+        c.area > p.area * 1.35 &&
+        candContainment(p, c) >= HEURISTIC.roomContainIoU
+      ) {
+        suppressed = true;
+        break;
+      }
+      // 新框是碎塊且幾乎被已選框包住
+      if (
+        c.area < p.area * 0.75 &&
+        candContainment(c, p) >= HEURISTIC.roomContainIoU &&
+        c.score <= p.score
+      ) {
+        suppressed = true;
+        break;
+      }
+    }
     if (!suppressed) picked.push(c);
-    if (picked.length >= HEURISTIC.maxFloors) break;
+    if (picked.length >= params.maxRooms) break;
   }
+  picked.sort((a, b) => a.minY - b.minY || a.minX - b.minX);
+  return picked;
+}
 
-  picked.sort((a, b) => b.area - a.area);
-
-  return picked.map((c, i) => ({
+function roomsToPolygons(
+  rooms: RoomCand[],
+  invScale: number,
+  kind: "recognition" | "group",
+  labelPrefix: string,
+): FloorPolygon[] {
+  return rooms.map((c, i) => ({
     id: newId(),
+    kind,
     points: [
       { x: c.minX * invScale, y: c.minY * invScale },
       { x: c.maxX * invScale, y: c.minY * invScale },
       { x: c.maxX * invScale, y: c.maxY * invScale },
       { x: c.minX * invScale, y: c.maxY * invScale },
     ] satisfies Point[],
-    draft: true,
-    label: `自動區域 ${i + 1}`,
+    draft: kind === "recognition",
+    autoGenerated: kind === "group" ? true : undefined,
+    userNamed: kind === "group" ? false : undefined,
+    locked: false,
+    label: `${labelPrefix} ${i + 1}`,
   }));
 }
 
-/** 找不到房間時：以牆線緊包圍盒當單一綠框（略微內縮貼牆） */
-function fallbackBoundingFloor(
+function fallbackRecognitionRegion(
   lines: LineCandidate[],
   width: number,
   height: number,
   invScale: number,
+  minAreaRatio: number,
 ): FloorPolygon | null {
-  if (lines.length < 3) return null;
+  const minLen = Math.max(
+    HEURISTIC.roomMinLineLenPx,
+    Math.floor(Math.min(width, height) * HEURISTIC.roomMinLineLenRatio),
+  );
+  const structural = lines.filter((l) => lineLen(l) >= minLen);
+  const use = structural.length >= 3 ? structural : lines;
+  if (use.length < 3) return null;
   let minX = width;
   let minY = height;
   let maxX = 0;
   let maxY = 0;
-  for (const l of lines) {
+  for (const l of use) {
     minX = Math.min(minX, l.x1, l.x2);
     maxX = Math.max(maxX, l.x1, l.x2);
     minY = Math.min(minY, l.y1, l.y2);
     maxY = Math.max(maxY, l.y1, l.y2);
   }
-  // 內縮貼牆，避免舊版外擴 pad 造成綠框飄出牆外
   const inset = 2;
   minX = Math.min(width - 8, Math.max(0, minX + inset));
   minY = Math.min(height - 8, Math.max(0, minY + inset));
@@ -543,11 +746,12 @@ function fallbackBoundingFloor(
   maxY = Math.max(minY + 8, Math.min(height - 1, maxY - inset));
   if (maxX - minX < 20 || maxY - minY < 20) return null;
   const ratio = ((maxX - minX) * (maxY - minY)) / (width * height);
-  // 整體包圍盒可略大；仍避免幾乎整頁空白邊框
-  if (ratio > 0.88 || ratio < HEURISTIC.minFloorAreaRatio * 0.8) return null;
-
+  if (ratio > HEURISTIC.fallbackMaxAreaRatio || ratio < minAreaRatio * 0.5) {
+    return null;
+  }
   return {
     id: newId(),
+    kind: "recognition",
     points: [
       { x: minX * invScale, y: minY * invScale },
       { x: maxX * invScale, y: minY * invScale },
@@ -555,34 +759,29 @@ function fallbackBoundingFloor(
       { x: minX * invScale, y: maxY * invScale },
     ],
     draft: true,
-    label: "自動區域草稿",
+    label: "識別區 1",
   };
 }
 
-export async function runLocalAutoDraft(
+function analyzePlanImage(
   image: CanvasImageSource,
-  opts: {
-    wallHeightM: number;
-    sourceWidth: number;
-    sourceHeight: number;
-    /**
-     * 已鎖定綠框（影像座標）。有值時：只在這些區域內還原牆線，
-     * 並以鎖定框作為區域結果（不再另切碎小綠框）。
-     */
-    lockedRegions?: FloorPolygon[];
-  },
-): Promise<AutoDraftResult> {
+  sourceWidth: number,
+  sourceHeight: number,
+): {
+  merged: LineCandidate[];
+  smallW: number;
+  smallH: number;
+  scale: number;
+  inv: number;
+} | null {
   const canvas = document.createElement("canvas");
-  canvas.width = opts.sourceWidth;
-  canvas.height = opts.sourceHeight;
+  canvas.width = sourceWidth;
+  canvas.height = sourceHeight;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) {
-    return { walls: [], floors: [], note: "無法讀取影像像素" };
-  }
-  ctx.drawImage(image, 0, 0, opts.sourceWidth, opts.sourceHeight);
-  const full = ctx.getImageData(0, 0, opts.sourceWidth, opts.sourceHeight);
+  if (!ctx) return null;
+  ctx.drawImage(image, 0, 0, sourceWidth, sourceHeight);
+  const full = ctx.getImageData(0, 0, sourceWidth, sourceHeight);
   const { data: small, scale } = downsample(full, HEURISTIC.maxSide);
-  const inv = 1 / scale;
   const gray = toGray(small);
   const mag = sobelMagnitude(gray, small.width, small.height);
   const thr = Math.max(
@@ -591,51 +790,196 @@ export async function runLocalAutoDraft(
   );
   const raw = extractOrthoLines(mag, small.width, small.height, thr);
   const merged = mergeAndLink(raw);
+  return {
+    merged,
+    smallW: small.width,
+    smallH: small.height,
+    scale,
+    inv: 1 / scale,
+  };
+}
+
+export async function runLocalAutoDraft(
+  image: CanvasImageSource,
+  opts: {
+    /** 保留參數相容呼叫端；步驟1不產牆 */
+    wallHeightM: number;
+    sourceWidth: number;
+    sourceHeight: number;
+    lockedRegions?: FloorPolygon[];
+    /** 已標綠框：本機對照尺度／邊界（不上傳） */
+    referenceSpaces?: FloorPolygon[];
+  },
+): Promise<AutoDraftResult> {
+  void opts.wallHeightM;
+  const analyzed = analyzePlanImage(
+    image,
+    opts.sourceWidth,
+    opts.sourceHeight,
+  );
+  if (!analyzed) {
+    return { walls: [], floors: [], note: "無法讀取影像像素" };
+  }
+  const { merged, smallW, smallH, scale, inv } = analyzed;
 
   const locked = (opts.lockedRegions ?? []).filter(
-    (f) => f.locked && f.points.length >= 3,
+    (f) => isRecognitionFloor(f) && f.locked && f.points.length >= 3,
   );
 
-  let walls: WallSegment[] = merged.map((l, i) => {
-    const nearBorder =
-      Math.min(l.x1, l.x2) < small.width * HEURISTIC.borderMargin ||
-      Math.max(l.x1, l.x2) > small.width * (1 - HEURISTIC.borderMargin) ||
-      Math.min(l.y1, l.y2) < small.height * HEURISTIC.borderMargin ||
-      Math.max(l.y1, l.y2) > small.height * (1 - HEURISTIC.borderMargin);
-    return {
-      id: newId(),
-      kind: nearBorder ? "exterior" : "interior",
-      points: [
-        { x: l.x1 * inv, y: l.y1 * inv },
-        { x: l.x2 * inv, y: l.y2 * inv },
-      ],
-      heightM: opts.wallHeightM,
-      draft: true,
-      label: `自動牆 ${i + 1}`,
-    };
-  });
-
+  // 步驟 1：僅紫識別區（不寫綠框、不產牆）
   let floors: FloorPolygon[];
+  let calibrated = false;
   if (locked.length > 0) {
-    // 僅保留落在鎖定區域內的牆線；區域＝使用者鎖定的綠框
-    walls = walls.filter((w) => wallInLockedRegions(w, locked));
-    floors = locked.map((f) => ({ ...f, locked: true }));
-    return {
-      walls,
-      floors,
-      note: `已依 ${locked.length} 個鎖定識別區辨識牆線（${walls.length} 段；紅＝主牆、藍＝一般牆）。鎖定區沉底不可再選；地板面積只認區內牆線閉合。`,
-    };
+    floors = locked.map((f) => ({
+      ...f,
+      kind: "recognition" as const,
+      locked: true,
+    }));
+  } else {
+    const params = calibrateRoomParams(
+      opts.referenceSpaces,
+      opts.sourceWidth,
+      opts.sourceHeight,
+      scale,
+    );
+    calibrated = (opts.referenceSpaces?.length ?? 0) > 0;
+    let rooms = findOrthoRoomCandidates(merged, smallW, smallH, params);
+    if (rooms.length === 0) {
+      // 放寬邊條件再試，仍維持面積帶（防過大／碎塊）
+      rooms = findOrthoRoomCandidates(merged, smallW, smallH, {
+        ...params,
+        minStrongEdges: Math.max(2, params.minStrongEdges - 1),
+        edgeCover: Math.max(0.28, params.edgeCover - 0.08),
+      });
+    }
+    floors = roomsToPolygons(rooms, inv, "recognition", "識別區");
+    if (floors.length === 0) {
+      const one = fallbackRecognitionRegion(
+        merged,
+        smallW,
+        smallH,
+        inv,
+        params.minAreaRatio,
+      );
+      floors = one ? [one] : [];
+    }
   }
 
-  floors = findRoomFloors(merged, small.width, small.height, inv);
-  if (floors.length === 0) {
-    const one = fallbackBoundingFloor(merged, small.width, small.height, inv);
-    floors = one ? [one] : [];
-  }
+  const regionNote =
+    locked.length > 0
+      ? `步驟1：保留 ${locked.length} 個鎖定紫識別區`
+      : `步驟1：產生 ${floors.length} 個紫識別區（房間尺度${calibrated ? "／已依綠框校準" : ""}，可微調）`;
 
   return {
-    walls,
+    walls: [],
     floors,
-    note: `圖面辨識產生 ${walls.length} 段牆草稿、${floors.length} 個紫色識別區。請微調後按框上「鎖定」；鎖定後才計區域／地板（牆線閉合）；紅＝主牆、藍＝一般牆。`,
+    note: `${regionNote}。接著步驟2：從辨識區產生空間或「＋空間」手繪；步驟3：依空間建牆或「＋牆線」。`,
+  };
+}
+
+/**
+ * 步驟 2：在紫識別區內以同一啟發式切房間尺度綠框。
+ * 有已標綠框時校準尺度；切不到時退回「識別區→單空間」相容行為。
+ */
+export async function runLocalSpacesFromRecognition(
+  image: CanvasImageSource,
+  opts: {
+    sourceWidth: number;
+    sourceHeight: number;
+    recognition: FloorPolygon[];
+    referenceSpaces?: FloorPolygon[];
+  },
+): Promise<{ spaces: FloorPolygon[]; note: string; usedHeuristic: boolean }> {
+  const recognition = opts.recognition.filter(
+    (f) => isRecognitionFloor(f) && f.points.length >= 3,
+  );
+  if (recognition.length === 0) {
+    return {
+      spaces: [],
+      note: "尚無紫識別區",
+      usedHeuristic: false,
+    };
+  }
+  const analyzed = analyzePlanImage(
+    image,
+    opts.sourceWidth,
+    opts.sourceHeight,
+  );
+  if (!analyzed) {
+    return {
+      spaces: [],
+      note: "無法讀取影像像素",
+      usedHeuristic: false,
+    };
+  }
+  const { merged, smallW, smallH, scale, inv } = analyzed;
+  const params = calibrateRoomParams(
+    opts.referenceSpaces,
+    opts.sourceWidth,
+    opts.sourceHeight,
+    scale,
+  );
+  const allRooms: RoomCand[] = [];
+  for (const region of recognition) {
+    const bb = polygonBBox(region.points);
+    if (!bb) continue;
+    const clip = {
+      minX: bb.minX * scale,
+      minY: bb.minY * scale,
+      maxX: bb.maxX * scale,
+      maxY: bb.maxY * scale,
+    };
+    let rooms = findOrthoRoomCandidates(
+      merged,
+      smallW,
+      smallH,
+      params,
+      clip,
+    );
+    if (rooms.length === 0) {
+      rooms = findOrthoRoomCandidates(
+        merged,
+        smallW,
+        smallH,
+        {
+          ...params,
+          minStrongEdges: Math.max(2, params.minStrongEdges - 1),
+          edgeCover: Math.max(0.28, params.edgeCover - 0.08),
+        },
+        clip,
+      );
+    }
+    if (rooms.length === 0) {
+      // 該識別區切不出房間：整區當一空間（相容舊行為）
+      allRooms.push({
+        minX: clip.minX,
+        minY: clip.minY,
+        maxX: clip.maxX,
+        maxY: clip.maxY,
+        area: (clip.maxX - clip.minX) * (clip.maxY - clip.minY),
+        coverSum: 0,
+        strong: 0,
+        score: 0,
+      });
+    } else {
+      allRooms.push(...rooms);
+    }
+  }
+  // 跨識別區再去重
+  allRooms.sort((a, b) => b.score - a.score || a.area - b.area);
+  const deduped: RoomCand[] = [];
+  for (const c of allRooms) {
+    const hit = deduped.some(
+      (p) => candIoU(c, p) >= HEURISTIC.roomOverlapIoU,
+    );
+    if (!hit) deduped.push(c);
+  }
+  deduped.sort((a, b) => a.minY - b.minY || a.minX - b.minX);
+  const spaces = roomsToPolygons(deduped, inv, "group", "空間");
+  const calibrated = (opts.referenceSpaces?.length ?? 0) > 0;
+  return {
+    spaces,
+    usedHeuristic: true,
+    note: `步驟2：在識別區內產生 ${spaces.length} 個空間（房間尺度${calibrated ? "／已依既有綠框校準" : ""}）`,
   };
 }

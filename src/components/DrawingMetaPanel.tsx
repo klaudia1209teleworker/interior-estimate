@@ -17,14 +17,18 @@ interface Props {
   onSave: (meta: DrawingMeta) => Promise<void> | void;
   /** 僅更新設定（如小數位數），不重跑辨識 */
   onPatchSettings?: (meta: DrawingMeta) => Promise<void> | void;
+  /** 辨識進行中：避免重複點擊 */
+  busy?: boolean;
 }
 
 export function DrawingMetaPanel({
   floorPlan,
   onSave,
   onPatchSettings,
+  busy = false,
 }: Props) {
   const complete = isDrawingMetaComplete(floorPlan.drawingMeta);
+  // 父層以 key={floorPlan.id} 換檔重掛；勿用 confirmedAt 當 key（會清訊息、打斷點擊鏈）
   const [draft, setDraft] = useState<DrawingMeta>(
     () => floorPlan.drawingMeta ?? defaultDrawingMeta(),
   );
@@ -33,6 +37,7 @@ export function DrawingMetaPanel({
     return !(SCALE_PRESETS as readonly number[]).includes(n);
   });
   const [message, setMessage] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const extent = realWorldExtentM(draft);
   const canConfirm =
@@ -41,22 +46,36 @@ export function DrawingMetaPanel({
       ((draft.customWidthMm ?? 0) > 0 && (draft.customHeightMm ?? 0) > 0));
 
   async function confirm() {
-    if (!canConfirm) {
-      setMessage("請完整填寫紙幅與繪圖比例");
+    if (!canConfirm || saving || busy) {
+      if (!canConfirm) setMessage("請完整填寫紙幅與繪圖比例");
       return;
     }
     const next: DrawingMeta = {
       ...draft,
       confirmedAt: Date.now(),
     };
-    await onSave(next);
-    setMessage(`已確認：${describeDrawingMeta(next)}`);
+    setSaving(true);
+    setMessage(
+      complete
+        ? "步驟1：正在更新紫識別區…"
+        : "步驟1：確認資料並辨識紫識別區…",
+    );
+    try {
+      await onSave(next);
+      setMessage(
+        `已確認：${describeDrawingMeta(next)}（步驟1 完成；請續步驟2 空間 → 步驟3 牆）`,
+      );
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "儲存或辨識失敗");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
     <section className="space-y-3">
       <div className="flex items-start justify-between gap-2">
-        <h2 className="text-sm font-semibold text-slate-800">圖面基本資料</h2>
+        <h2 className="text-sm font-semibold text-slate-800">圖面資料</h2>
         {complete ? (
           <span className="rounded bg-teal-100 px-1.5 py-0.5 text-[10px] text-teal-700">
             已填
@@ -70,7 +89,7 @@ export function DrawingMetaPanel({
 
       {!complete && (
         <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
-          請先設定紙幅與繪圖比例，系統會換算實際尺寸；確認後會自動執行圖面辨識（可微調），亦可手動標註。手動比例尺可稍後校正。
+          請先設定紙幅與繪圖比例。確認後只跑步驟1（紫識別區）；空間與牆請在「底圖／面積」分頁接續步驟2、3。比例相關皆在此，不占功能列。
         </p>
       )}
 
@@ -249,12 +268,19 @@ export function DrawingMetaPanel({
 
       <button
         type="button"
-        disabled={!canConfirm}
+        disabled={!canConfirm || saving || busy}
         className="w-full rounded bg-teal-700 py-2 text-sm font-medium text-white hover:bg-teal-600 disabled:opacity-40"
         onClick={() => void confirm()}
       >
-        {complete ? "更新並重新圖面辨識" : "確認並圖面辨識"}
+        {saving || busy
+          ? "步驟1 辨識中…"
+          : complete
+            ? "更新並重新辨識圖面"
+            : "確認並圖面辨識"}
       </button>
+      <p className="text-[10px] text-slate-500">
+        此鈕＝步驟1（只更新紫識別區，不自動產綠框／牆）。
+      </p>
       {message && <p className="text-[11px] text-teal-700">{message}</p>}
     </section>
   );

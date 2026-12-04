@@ -1,58 +1,82 @@
 # 架構草案
 
-最後更新：2026-12-03（Asia/Taipei；紫識別區＋細顆粒牆線啟發式）
+最後更新：2026-12-04（Asia/Taipei；移除基準頁 UI）
 
-## 圖面辨識原則（CAD 還原）
+## 圖面三步流程
 
-- 輸入：CAD 匯出之點陣／PDF。
-- 輸出：可編輯草稿——牆折線（長度可覆寫）、**紫色識別區域**（`FloorPolygon`）。
-- **方向**：還原牆線與房間／區域；識別區宜大、貼牆；**禁止**以碎小網格當最終區域。
-- 實作：`src/lib/auto-draft.ts` 的 `HEURISTIC`＋`runLocalAutoDraft`；UI「圖面辨識」。
-- **牆線顆粒度**（對照 `public/sample-floorplan.pdf`）：提高 `maxSide`、縮短最短線、`scanStep=1`、`runGapTol` 銜接斷點、提高 `maxWalls`；目標少漏線、更細牆段。識別區仍受 `maxFloors`／面積門檻約束，勿碎格。
-- 牆語意：`exterior`＝主牆（紅）、`interior`＝一般牆（藍）。
-- 識別區顏色：**紫**（未鎖定／草稿）；鎖定後深紫沉底。
+| 步驟 | 產出 | 觸發 | 實作 |
+|------|------|------|------|
+| 1 辨識區 | 紫 `kind=recognition` | 「更新並重新辨識圖面」／工具列「圖面辨識」 | `runLocalAutoDraft`（房間尺度；可依綠框校準；walls=[]） |
+| 2 空間 | 綠 `kind=group` | 「從辨識區產生」或「＋空間」逐點繪 | `runLocalSpacesFromRecognition`（區內切房間）／`spacesFromRecognition` 合併／Canvas `floor` |
+| 3 牆面 | 單一牆種＋`spaceId` | 「依空間建牆」或「＋牆線」 | `wallsFromSpaceBoundaries`＋`mergeWallsFromSpaces` |
 
-## 內容標註 vs 對齊輔助線 vs 地板
+- 步驟1 **不**改綠框、**不**改牆；啟發式本機、不上傳。
+- 已標綠框可作尺度對照（`referenceSpaces`）：壓過大誤區、減碎塊。
+- 步驟3：**沒有空間就不建牆**；建牆寫入 `WallSegment.spaceId`；**對全部空間**建／補牆。
+- 「依空間建牆」：端點吸附已鎖定／手動牆；共線重疊去重；保留鎖定牆與無 `spaceId` 手動牆；可依本機已調牆長校準容差。
+- 手動「＋牆線」／「＋空間」流程不變。
+
+## 牆 ↔ 空間關係
+
+| 動作 | 未定案牆（草稿／未鎖） | 定案牆（`locked` 或舊 `!draft`） |
+|------|------------------------|----------------------------------|
+| 依空間建牆（重建） | 有 `spaceId` 者被新邊界牆取代 | **保留**（含原 spaceId） |
+| 刪除空間 | **刪除**同 spaceId 未定案牆 | **保留牆**，清除 `spaceId`（改未歸屬） |
+| 改空間邊界 | 再跑「依空間建牆」重產該空間草稿邊 | 定案牆不自動重貼邊界 |
+
+- 選空間／選牆：聯動高亮（`selectedFloorId`／`spaceId`）。
+- 相鄰空間共用邊去重時保留先寫入者之 `spaceId`。
+
+## 鎖定語意（空間／牆對齊）
+
+| | 空間（綠） | 牆 |
+|--|-----------|-----|
+| 鎖定後 | 計地板；不可改幾何 | 計牆面積；不可拖移／改端點 |
+| UI | 右側鎖定（目前單向） | 右側可切鎖定／解除 |
+| 確認草稿 | `draft→false` | `draft→false` **且** `locked→true` |
+| 舊資料 | — | 無 `locked` 時以 `!draft` 視為定案並計面積 |
+
+## 面積計算
+
+- **地板**：鎖定綠框多邊形面積；與牆無關。
+- **牆長／牆面積**：`wallCountsForArea`（鎖定牆；舊確認相容）×牆高；全案＋`spaceWallGroups`。
+- 開口／門洞標記為後續工作。
+
+## 施工項目用量
+
+| 欄位 | 語意 |
+|------|------|
+| `areaLink` | `floor`／`interiorWall`（`exteriorWall` 相容＝牆）／`none` |
+| `spaceId?` | 未設＝**全案**加總（舊行為）；有值＝該空間鎖定地板或該空間群組牆面積 |
+| `quantityOverride?` | 有則固定數量，不連動面積 |
+
+- UI：類型（地板／牆面／固定）＋綁定空間（全案或指定綠框）。
+- 預算表來源文案顯示空間名；空間已刪或地板未鎖定 → 連動數量 0。
+
+## 內容標註
 
 | 種類 | 資料 | 顯示 | 面積 |
 |------|------|------|------|
-| 內容牆 | `WallSegment`（無 `alignGuide`） | 恆顯示 | 牆面積（確認後） |
-| 識別區 | `FloorPolygon`（紫框） | 恆顯示 | **框本身不計地板**；僅分組容器 |
-| 鎖定區地板 | 區內牆線閉合多邊形 | 面積彙總明細 | **鎖定後**才計；未閉合＝0 |
-| 對齊輔助線 | `WallSegment.alignGuide === true` | 僅對齊微調且未疊加他頁 | 不计 |
+| 內容牆 | `WallSegment`＋可選 `spaceId`／`locked` | 單色／聯動；鎖定無端點 | 鎖定後長×高 |
+| 紫辨識區 | `kind=recognition` | 紫 | 不計地板 |
+| 綠框空間 | `kind=group` | 綠 | 鎖定後多邊形計地板 |
 
-- 對齊模式可「畫對齊輔助線」；鎖定對齊或開始疊加他頁 → `stripAlignGuides` 清除。
-- 疊加他頁：右側「疊加顯示其他頁」為**下拉選一頁**（MVP 單選，`overlayPages`）；**保留**基準座標系內容牆線；**移除／隱藏**輔助線。
-- 地板計算：`computeLockedRegionFloorAreas`／`closedPolygonFromWalls`（`src/lib/area.ts`）。
+## Canvas／UI
 
-## Canvas 互動
-
-- 選取命中順序：**牆線（大容差）→ 識別區控點 → 填色**；**已鎖定識別區不參與命中**。
-- 牆：拖整段／拉端點；雙擊改長度；主牆／一般牆**拖曳或點兩下新增**；右側亦可「新增主牆／一般牆」於圖心再拖定位。
-- 右側「牆段長度」：**＋新增**；可切換紅／藍；圖上選取與右側同步。
-- 平移：**Space＋滑鼠拖曳**；工具列無獨立平移鈕；中鍵亦可。
-- 識別區（紫）：可拖／拉角邊；選取後框上「鎖定」；`locked` 後沉底不可再選（不擋牆線）；鎖定後才用於後續辨識與地板分組。
-- 縮放僅工具列＋／－／重設；停用滾輪視圖（對齊模式滾輪縮底圖）。
-- 工作區 layout：`h-dvh`＋左圖／右側欄 `overflow` 隔離；左圖 **`absolute inset-0`**＋ResizeObserver。
-- 全站淺色：`color-scheme: light only`。
-
-## 多頁 PDF
-
-- 標註綁基準頁；換頁只換底圖與 `pageAlignments`。
-- 右側分頁「**圖面基本資料**」：Upload＋紙幅／比例＋設定值；`DrawingMeta.lengthDecimalPlaces`（2｜3，預設 2）。
-- MVP 全案一份 `drawingMeta`（每頁覆寫未實作）。
+- 功能列僅「選取」；右側三步進度＋FAB
+- **平面圖／底圖頁**切換在上方功能列（檔名＋多頁 PDF 下拉）
+- 多頁：上方功能列切底圖頁；空間／牆面標註**全案共用**（不以第幾頁當基準）
+- 「底圖／面積」：底圖對齊僅「微調圖面」「鎖定對齊」；**已移除**基準頁 UI、疊加他頁、對齊輔助線、重設原點
+- Space＋拖曳平移；persist meta 不得 revoke 底圖 object URL
+- 鍵盤 Delete／Backspace 刪選取：**僅非輸入焦點**；鎖定牆／空間不刪（牆）
+- 右側清空名稱／數值只改欄位，須按「刪」才刪除
 
 ## 技術棧
 
-Next.js App Router + React 19 + Tailwind 4 + Dexie + pdfjs-dist；本機啟發式；無 Vision API。
-
-## 目錄摘要
-
-```
-.cursor/  product / mvp / architecture
-src/components/  AnnotationCanvas、AreaSummaryPanel、…
-src/lib/         auto-draft、area（閉合地板／stripAlignGuides）、types
-```
+Next.js App Router + React 19 + Tailwind 4 + Dexie + pdfjs-dist。
+- 開發：`next.config` 設 `allowedDevOrigins`（含 `127.0.0.1` 與區網 IPv4），避免非 `localhost` 開頁被擋 `/_next/hmr` 而白屏。
+- 面積彙總：`computeAreaSummary` 於 hook 內 try/catch，計算拋錯不拖垮整頁；專案路由有 `error.tsx`。
+- Canvas：`overlayImages` 須用穩定空陣列常數（勿 `= []` 預設），否則移除疊加後每次 render 觸發 effect→setState 無限迴圈，功能列／右側點不到；畫布層 z-0、工具列／右側 z-10+。
 
 ## 安全
 

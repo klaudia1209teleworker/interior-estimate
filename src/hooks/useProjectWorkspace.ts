@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { computeAreaSummary } from "@/lib/area";
 import {
   emptyAnnotation,
@@ -35,8 +35,15 @@ export function useProjectWorkspace(projectId: string) {
   const [project, setProject] = useState<ProjectRecord | null>(null);
   const [floorPlan, setFloorPlan] = useState<FloorPlanRecord | null>(null);
   const [annotation, setAnnotation] = useState<AnnotationRecord | null>(null);
+  /** 追蹤目前 object URL 對應的 blob，避免 meta-only 儲存誤 revoke */
+  const pageBlobRef = useRef<Blob | undefined>(undefined);
 
   const applyPageUrl = useCallback((blob?: Blob) => {
+    if (blob === pageBlobRef.current && blob != null) {
+      // 同一份底圖：保留現有 URL，勿 revoke（否則緊接的辨識會載入失效 URL）
+      return;
+    }
+    pageBlobRef.current = blob;
     setPageImageUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return blob ? URL.createObjectURL(blob) : null;
@@ -122,6 +129,7 @@ export function useProjectWorkspace(projectId: string) {
     })();
     return () => {
       cancelled = true;
+      pageBlobRef.current = undefined;
       setPageImageUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return null;
@@ -136,19 +144,26 @@ export function useProjectWorkspace(projectId: string) {
 
   const persistFloorPlan = useCallback(async (next: FloorPlanRecord) => {
     setFloorPlan(next);
+    // 僅換底圖時重建 URL；只改 drawingMeta／對齊等不得 revoke
     applyPageUrl(next.pageImageBlob);
     await saveFloorPlan(next);
   }, [applyPageUrl]);
 
   const persistAnnotation = useCallback(async (next: AnnotationRecord) => {
+    // 綠框空間改由「＋空間」手動繪製；不再依閉合牆自動同步寫入
     setAnnotation(next);
     await saveAnnotation(next);
   }, []);
 
-  const areaSummary: AreaSummary | null =
-    annotation && floorPlan
-      ? computeAreaSummary(annotation, floorPlan, false)
-      : null;
+  let areaSummary: AreaSummary | null = null;
+  if (annotation && floorPlan) {
+    try {
+      areaSummary = computeAreaSummary(annotation, floorPlan, false);
+    } catch (e) {
+      // 避免面積計算拋錯導致整頁白屏；左側畫布與右側其他分頁仍可運作
+      console.error("computeAreaSummary failed", e);
+    }
+  }
 
   return {
     project,
