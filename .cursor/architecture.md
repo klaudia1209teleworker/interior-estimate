@@ -11,7 +11,7 @@
 | 3 牆面 | 單一牆種＋`spaceId` | 「依空間建牆」或「＋牆線」 | `wallsFromSpaceBoundaries`＋`mergeWallsFromSpaces` |
 
 - 步驟1 **不**改綠框、**不**改牆。
-- 步驟3：**沒有空間就不建牆**；建牆寫入 `WallSegment.spaceId`。
+- 步驟3：**沒有空間就不建牆**；建牆寫入 `WallSegment.spaceId`；**對全部空間**建／補牆（不因已有鎖定空間而跳過新空間）；與定案牆端點去重，不疊草稿。
 - 手動「＋牆線」可歸屬目前選取空間，或於列表改 `spaceId`。
 
 ## 牆 ↔ 空間關係

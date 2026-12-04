@@ -545,7 +545,10 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       );
       return;
     }
-    const walls = mergeWallsFromSpaces(annotation.walls, generated);
+    const { walls, added } = mergeWallsFromSpaces(
+      annotation.walls,
+      generated,
+    );
     void persistAnnotation({
       ...annotation,
       walls,
@@ -553,9 +556,10 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     });
     setTool("select");
     setTab("plan");
-    const lockedN = spaces.filter((s) => s.locked).length;
     setAutoMsg(
-      `步驟3：已依${lockedN > 0 ? "鎖定" : ""}空間邊界建立 ${generated.length} 段牆線草稿（已確認牆保留）。可再「＋牆線」補線。`,
+      added > 0
+        ? `步驟3：已為空間補建 ${added} 段牆線草稿（既有鎖定／確認牆保留，不重複疊邊）。可再「＋牆線」補線。`
+        : "步驟3：各空間邊界已有對應牆（含鎖定／確認），未新增重複牆段。新空間若仍無牆，請確認已閉合且邊長足夠。",
     );
   }
 

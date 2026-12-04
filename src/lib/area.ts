@@ -893,7 +893,7 @@ function wallEndpointsClose(
 /**
  * 步驟 3：依空間多邊形邊界建立周圍牆線（單一牆種），並寫入 `spaceId`。
  * **沒有空間 → 回傳空陣列，絕不憑空建牆。**
- * 優先用已鎖定空間；若無鎖定則用全部非草稿綠框。
+ * 對**全部**非草稿綠框建牆（含後補的新空間）；不因已有鎖定空間而跳過未鎖空間。
  * 相鄰空間共用邊去重時保留先出現者之 spaceId。
  */
 export function wallsFromSpaceBoundaries(
@@ -905,10 +905,8 @@ export function wallsFromSpaceBoundaries(
   );
   // 硬規則：無對應空間就不建立牆面
   if (groups.length === 0) return [];
-  const locked = groups.filter((f) => f.locked);
-  const targets = locked.length > 0 ? locked : groups;
   const walls: WallSegment[] = [];
-  for (const space of targets) {
+  for (const space of groups) {
     const pts = space.points;
     for (let i = 0; i < pts.length; i++) {
       const a = pts[i];
@@ -968,20 +966,37 @@ export function wallCountsForArea(wall: WallSegment): boolean {
 
 /**
  * 合併「依空間建牆」結果：
- * - 保留對齊輔助線與**定案牆**（鎖定／舊確認，含已歸屬 spaceId 者）
+ * - 保留對齊輔助線與**定案牆**（鎖定／舊確認）——不因再建牆而擋掉新空間
  * - 以新草稿取代「有 spaceId 的未定案牆」（跟隨空間邊界重建）
  * - 保留無 spaceId 的未定案牆
+ * - 新邊若與已保留牆端點重合則略過（避免在鎖定牆上再疊草稿）
  * - `generated` 為空時不改動
+ * @returns walls 合併結果；added 實際新增草稿段數
  */
 export function mergeWallsFromSpaces(
   existing: WallSegment[],
   generated: WallSegment[],
-): WallSegment[] {
-  if (generated.length === 0) return existing;
+): { walls: WallSegment[]; added: number } {
+  if (generated.length === 0) return { walls: existing, added: 0 };
   const keep = existing.filter(
     (w) => w.alignGuide || isWallSettled(w) || !w.spaceId,
   );
-  return [...keep, ...generated];
+  const toAdd = generated.filter((g) => {
+    const a = g.points[0];
+    const b = g.points[1];
+    if (!a || !b) return false;
+    return !keep.some((k) => {
+      if (k.alignGuide || k.points.length < 2) return false;
+      return wallEndpointsClose(
+        a,
+        b,
+        k.points[0],
+        k.points[1],
+        WALL_EDGE_DEDUP_PX,
+      );
+    });
+  });
+  return { walls: [...keep, ...toAdd], added: toAdd.length };
 }
 
 /**
