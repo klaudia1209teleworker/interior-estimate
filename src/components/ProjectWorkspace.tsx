@@ -574,7 +574,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-3">
+      <header className="relative z-20 flex shrink-0 flex-wrap items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-3">
         <Link href="/" className="text-sm text-slate-600 hover:text-teal-700">
           ← 專案列表
         </Link>
@@ -613,7 +613,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       {/* 左圖／右側欄：高度鎖定於視窗；僅右側 overflow-y 捲動，不帶動左圖 */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
         <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden p-3 max-lg:min-h-[42vh]">
-          <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-md border border-slate-200 bg-white p-2">
+          <div className="relative z-10 flex shrink-0 flex-wrap items-center gap-2 rounded-md border border-slate-200 bg-white p-2">
             {TOOLS.map((t) => {
               const locked = !canAnnotate;
               return (
@@ -793,8 +793,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             高度循環／塌成 0，導致 pointer hit 失效無法畫牆。
             外層仍 overflow-hidden，右側滾動不會撐動左圖。
           */}
-          <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-            <div className="absolute inset-0">
+          <div className="relative z-0 min-h-0 min-w-0 flex-1 overflow-hidden">
+            <div className="absolute inset-0 z-0">
               {annotation ? (
                 <AnnotationCanvas
                   ref={canvasRef}
@@ -845,7 +845,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
           </div>
         </main>
 
-        <aside className="flex min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-slate-200 bg-white max-lg:max-h-[58vh] lg:w-80 lg:border-l lg:border-t-0">
+        <aside className="relative z-20 flex min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-slate-200 bg-white max-lg:max-h-[58vh] lg:w-80 lg:border-l lg:border-t-0">
           <nav className="flex shrink-0 flex-wrap gap-1 border-b border-slate-200 p-2">
             {(
               [

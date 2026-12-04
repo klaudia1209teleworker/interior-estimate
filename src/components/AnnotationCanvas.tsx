@@ -103,6 +103,9 @@ export interface OverlayPageImage {
   alignment: PageAlignment;
 }
 
+/** 穩定空陣列：勿用 `= []` 預設，否則每次 render 新參照會讓 overlay effect 無限 setState → 白屏／點不到 */
+const EMPTY_OVERLAY_IMAGES: OverlayPageImage[] = [];
+
 interface Props {
   /** 目前頁底圖 URL */
   imageUrl: string | null;
@@ -669,7 +672,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       imageWidth,
       imageHeight,
       pageAlignment,
-      overlayImages = [],
+      overlayImages = EMPTY_OVERLAY_IMAGES,
       alignMode = false,
       onAlignDraftChange,
       alignGuideDraw = false,
@@ -976,13 +979,14 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       const nextMap = new Map<string, HTMLImageElement>();
       let pending = overlayImages.length;
       if (pending === 0) {
-        overlayRefs.current = nextMap;
-        queueMicrotask(() => {
-          if (!cancelled) setOverlayVersion((v) => v + 1);
-        });
-        return () => {
-          cancelled = true;
-        };
+        // 無疊加：清 refs；僅在先前有圖時 bump version，避免空陣列預設觸發無限重繪
+        if (overlayRefs.current.size > 0) {
+          overlayRefs.current = nextMap;
+          setOverlayVersion((v) => v + 1);
+        } else {
+          overlayRefs.current = nextMap;
+        }
+        return;
       }
       for (const meta of overlayImages) {
         const img = new Image();
@@ -1333,6 +1337,18 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
       metersPerPixel,
     ]);
 
+    const releaseCanvasCapture = (pointerId: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      try {
+        if (canvas.hasPointerCapture(pointerId)) {
+          canvas.releasePointerCapture(pointerId);
+        }
+      } catch {
+        /* 已釋放或瀏覽器不支援時忽略 */
+      }
+    };
+
     const onPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -1589,6 +1605,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
             setStrokeStart(null);
           }
           clearStrokeWindowListeners();
+          releaseCanvasCapture(ev.pointerId);
         };
         window.addEventListener("pointerup", onWinUp, true);
         window.addEventListener("pointercancel", onWinUp, true);
@@ -1759,6 +1776,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         finishStroke(e.clientX, e.clientY, canvas);
       }
       endPointerGesture();
+      releaseCanvasCapture(e.pointerId);
     };
 
     const onPointerCancel = (e: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -1767,6 +1785,7 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
         finishStroke(e.clientX, e.clientY, canvas);
       }
       endPointerGesture();
+      releaseCanvasCapture(e.pointerId);
     };
 
     return (

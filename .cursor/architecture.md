@@ -1,6 +1,6 @@
 # 架構草案
 
-最後更新：2026-12-04（Asia/Taipei；白屏防護／allowedDevOrigins）
+最後更新：2026-12-04（Asia/Taipei；修 overlay 空陣列重繪迴圈）
 
 ## 圖面三步流程
 
@@ -75,6 +75,7 @@
 Next.js App Router + React 19 + Tailwind 4 + Dexie + pdfjs-dist。
 - 開發：`next.config` 設 `allowedDevOrigins`（含 `127.0.0.1` 與區網 IPv4），避免非 `localhost` 開頁被擋 `/_next/hmr` 而白屏。
 - 面積彙總：`computeAreaSummary` 於 hook 內 try/catch，計算拋錯不拖垮整頁；專案路由有 `error.tsx`。
+- Canvas：`overlayImages` 須用穩定空陣列常數（勿 `= []` 預設），否則移除疊加後每次 render 觸發 effect→setState 無限迴圈，功能列／右側點不到；畫布層 z-0、工具列／右側 z-10+。
 
 ## 安全
 
