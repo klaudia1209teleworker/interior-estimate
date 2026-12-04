@@ -205,12 +205,13 @@ export interface ProjectRecord {
   updatedAt: number;
 }
 
-/** 單一鎖定綠框群組的地板面積（由區內牆線閉合算出） */
+/** 單一鎖定綠框空間的地板面積（依空間多邊形本身；與牆無關） */
 export interface RegionFloorArea {
   floorId: string;
   label?: string;
+  /** 區內現有牆段數（僅資訊；不影響面積） */
   wallCount: number;
-  /** 區內牆線是否成功閉合成多邊形 */
+  /** 鎖定空間 ≥3 頂點即可計面積（恆 true；保留欄位相容） */
   closed: boolean;
   areaM2: number;
   areaPing: number;
@@ -219,12 +220,12 @@ export interface RegionFloorArea {
 export interface AreaSummary {
   interiorWallM2: number;
   exteriorWallM2: number;
-  /** 鎖定綠框群組牆線閉合面積加總（覆寫除外） */
+  /** 鎖定綠框空間多邊形面積加總（覆寫除外；與牆脫鉤） */
   floorM2: number;
   interiorWallPing: number;
   exteriorWallPing: number;
   floorPing: number;
-  /** 各鎖定綠框群組明細 */
+  /** 各鎖定綠框空間明細 */
   regions: RegionFloorArea[];
   /** 是否使用覆寫值 */
   usedOverrides: {

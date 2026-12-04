@@ -44,7 +44,7 @@ export function RegionGroupPanel({
         )}
       </div>
       <p className="text-[11px] text-slate-600">
-        步驟2：可從紫識別區產生，或「＋空間」逐點繪多邊形。命名並鎖定後才計地板。
+        步驟2：可從紫識別區產生，或「＋空間」逐點繪多邊形。命名並鎖定後依多邊形計地板（與牆無關）。
       </p>
       {groups.length === 0 ? (
         <p className="text-[11px] text-slate-500">

@@ -13,7 +13,7 @@ function RegionList({
   if (summary.regions.length === 0) {
     return (
       <p className="text-[11px] text-slate-600">
-        尚無鎖定空間。請完成步驟2（從辨識產空間或＋空間）並鎖定；地板認鎖定綠框內牆線閉合。
+        尚無鎖定空間。請完成步驟2（從辨識產空間或＋空間）並鎖定；地板只依鎖定綠框多邊形計算。
       </p>
     );
   }
@@ -25,23 +25,16 @@ function RegionList({
           className="flex items-start justify-between gap-2 text-[11px]"
         >
           <div className="min-w-0 text-slate-800">
-            <span className="font-medium">{r.label ?? `區域 ${i + 1}`}</span>
+            <span className="font-medium">{r.label ?? `空間 ${i + 1}`}</span>
             <span className="ml-1 text-slate-500">
-              · {r.wallCount} 段牆
-              {r.closed ? "" : " · 未閉合"}
+              · 區內 {r.wallCount} 段牆（僅參考）
             </span>
           </div>
           <div className="shrink-0 text-right tabular-nums text-slate-900">
-            {r.closed ? (
-              <>
-                {formatM2(r.areaM2, lengthDecimals)} m²
-                <div className="text-[10px] text-slate-600">
-                  {formatPing(r.areaPing, lengthDecimals)} 坪
-                </div>
-              </>
-            ) : (
-              <span className="text-amber-800">—</span>
-            )}
+            {formatM2(r.areaM2, lengthDecimals)} m²
+            <div className="text-[10px] text-slate-600">
+              {formatPing(r.areaPing, lengthDecimals)} 坪
+            </div>
           </div>
         </li>
       ))}
@@ -207,7 +200,7 @@ export function AreaSummaryPanel({
             }
           />
           <Row
-            label="地板（鎖定空間＋牆線閉合）"
+            label="地板（鎖定空間多邊形）"
             m2={summary.floorM2}
             ping={summary.floorPing}
             overridden={summary.usedOverrides.floor}
@@ -227,8 +220,7 @@ export function AreaSummaryPanel({
         </div>
       )}
       <p className="text-[10px] text-slate-500">
-        牆面積＝確認長度×牆高加總（單一牆種）。地板＝鎖定空間內牆線閉合面積（紫辨識區不計）；未閉合顯示
-        —。坪＝m²÷3.305785。
+        牆面積＝現有確認牆線長度×牆高加總（與地板無關）。地板＝鎖定綠框空間多邊形面積加總（紫辨識區不計；刪牆不影響地板）。坪＝m²÷3.305785。
       </p>
     </section>
   );

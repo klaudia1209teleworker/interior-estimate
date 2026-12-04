@@ -21,7 +21,7 @@
 |------|------|------|------|
 | 內容牆 | `WallSegment` | 單色 | 牆面積（確認後） |
 | 紫辨識區 | `kind=recognition` | 紫 | 不計地板 |
-| 綠框空間 | `kind=group`，N≥3 | 綠 | 鎖定＋牆線閉合才計 |
+| 綠框空間 | `kind=group`，N≥3 | 綠 | **鎖定後依多邊形計地板**（與牆脫鉤） |
 | 對齊輔助線 | `alignGuide` | 僅對齊微調 | 不计 |
 
 ## Canvas 互動
@@ -35,6 +35,12 @@
 ## 技術棧
 
 Next.js App Router + React 19 + Tailwind 4 + Dexie + pdfjs-dist；本機啟發式。
+
+## 面積計算
+
+- **地板**：`computeLockedRegionFloorAreas` 只加總鎖定綠框 `polygonAreaPx2(points)`；不依牆線閉合。
+- **牆長／牆面積**：只加總現有（確認）牆線；刪門洞牆段只影響牆、不影響地板。
+- 開口／門洞標記為後續工作。
 
 ## 安全
 
