@@ -585,10 +585,11 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     const generated = wallsFromSpaceBoundaries(
       annotation.floors,
       project.defaultWallHeightM,
+      annotation.walls,
     );
     if (generated.length === 0) {
       setAutoMsg(
-        "有空間但無法從邊界建立牆線（邊長過短？）。未新增無對應空間的牆。",
+        "有空間但無法從邊界建立牆線（邊長過短，或邊界已由鎖定／手動牆覆蓋）。",
       );
       return;
     }
@@ -605,8 +606,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     setTab("plan");
     setAutoMsg(
       added > 0
-        ? `步驟3：已為空間補建 ${added} 段牆線草稿（既有鎖定／確認牆保留，不重複疊邊）。可再「＋牆線」補線。`
-        : "步驟3：各空間邊界已有對應牆（含鎖定／確認），未新增重複牆段。新空間若仍無牆，請確認已閉合且邊長足夠。",
+        ? `步驟3：已為空間補建 ${added} 段牆線草稿（鎖定／手動牆保留；端點已貼合已調牆，共邊去重）。可再「＋牆線」補線。`
+        : "步驟3：各空間邊界已有對應牆（鎖定／手動／共邊），未新增重複牆段。新空間若仍無牆，請確認已閉合且邊長足夠。",
     );
   }
 

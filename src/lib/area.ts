@@ -893,7 +893,23 @@ export function spacesFromRecognition(
   };
 }
 
-const WALL_EDGE_DEDUP_PX = 12;
+/**
+ * 「依空間建牆」啟發式：貼合已調／鎖定牆端點與共邊。
+ * 可依本機既有牆長校準（不上傳）。
+ */
+export const WALL_BUILD = {
+  /** 端點對端點視為同一角 */
+  endpointTol: 18,
+  /** 點到線距離：共線判定 */
+  collinearTol: 14,
+  /** 較短段被覆蓋的最小比例 → 視為同邊 */
+  overlapMinRatio: 0.55,
+  /** 兩端皆近則直接視為同邊（相容舊行為） */
+  endpointsMatchTol: 16,
+  minEdgePx: 3,
+  /** 相對中位牆長：過短邊略過 */
+  minEdgeLenFactor: 0.08,
+} as const;
 
 function wallEndpointsClose(
   a1: Point,
@@ -908,28 +924,234 @@ function wallEndpointsClose(
   );
 }
 
+function distPointToSeg(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 1e-8) return distancePx(p, a);
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return distancePx(p, { x: a.x + t * dx, y: a.y + t * dy });
+}
+
+function projectT(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 1e-8) return 0;
+  return ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
+}
+
+/** 兩段共線且投影重疊長度；非共線回 null */
+function collinearOverlapLen(
+  a1: Point,
+  a2: Point,
+  b1: Point,
+  b2: Point,
+  collinearTol: number,
+): number | null {
+  if (
+    distPointToSeg(b1, a1, a2) > collinearTol ||
+    distPointToSeg(b2, a1, a2) > collinearTol
+  ) {
+    // 也允許以 b 為基準（短段貼長段）
+    if (
+      distPointToSeg(a1, b1, b2) > collinearTol ||
+      distPointToSeg(a2, b1, b2) > collinearTol
+    ) {
+      return null;
+    }
+  }
+  // 用較長段當軸
+  const lenA = distancePx(a1, a2);
+  const lenB = distancePx(b1, b2);
+  const axis1 = lenA >= lenB ? a1 : b1;
+  const axis2 = lenA >= lenB ? a2 : b2;
+  const other1 = lenA >= lenB ? b1 : a1;
+  const other2 = lenA >= lenB ? b2 : a2;
+  if (
+    distPointToSeg(other1, axis1, axis2) > collinearTol ||
+    distPointToSeg(other2, axis1, axis2) > collinearTol
+  ) {
+    return null;
+  }
+  const t1 = projectT(other1, axis1, axis2);
+  const t2 = projectT(other2, axis1, axis2);
+  const lo = Math.max(0, Math.min(t1, t2));
+  const hi = Math.min(1, Math.max(t1, t2));
+  if (hi <= lo) return 0;
+  return (hi - lo) * distancePx(axis1, axis2);
+}
+
+/** 兩牆段是否視為同一共邊（端點重合或共線重疊） */
+export function wallsShareEdge(
+  a1: Point,
+  a2: Point,
+  b1: Point,
+  b2: Point,
+  opts: {
+    endpointTol?: number;
+    collinearTol?: number;
+    overlapMinRatio?: number;
+  } = {},
+): boolean {
+  const endpointTol = opts.endpointTol ?? WALL_BUILD.endpointsMatchTol;
+  const collinearTol = opts.collinearTol ?? WALL_BUILD.collinearTol;
+  const overlapMinRatio = opts.overlapMinRatio ?? WALL_BUILD.overlapMinRatio;
+  if (wallEndpointsClose(a1, a2, b1, b2, endpointTol)) return true;
+  const overlap = collinearOverlapLen(a1, a2, b1, b2, collinearTol);
+  if (overlap == null) return false;
+  const shorter = Math.min(distancePx(a1, a2), distancePx(b1, b2));
+  if (shorter < 1) return false;
+  return overlap / shorter >= overlapMinRatio;
+}
+
+function wallSegEndpoints(w: WallSegment): { a: Point; b: Point } | null {
+  if (w.points.length < 2) return null;
+  return { a: w.points[0], b: w.points[w.points.length - 1] };
+}
+
+/** 手動牆（無 spaceId）或定案牆：建牆時保留、並作端點對照 */
+export function isWallReferenceKeep(wall: WallSegment): boolean {
+  if (wall.alignGuide) return true;
+  if (isWallSettled(wall)) return true;
+  // 手動＋牆線常無 spaceId；即使未鎖也保留
+  if (!wall.spaceId) return true;
+  return false;
+}
+
+function medianNumber(nums: number[]): number {
+  if (nums.length === 0) return 0;
+  const s = [...nums].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+}
+
+function calibrateWallBuild(
+  existing: WallSegment[],
+): {
+  endpointTol: number;
+  collinearTol: number;
+  overlapMinRatio: number;
+  minEdgePx: number;
+} {
+  const refs = existing.filter(
+    (w) => !w.alignGuide && w.points.length >= 2 && isWallReferenceKeep(w),
+  );
+  const lens = refs
+    .map((w) => {
+      const e = wallSegEndpoints(w);
+      return e ? distancePx(e.a, e.b) : 0;
+    })
+    .filter((n) => n > 1);
+  const medLen = medianNumber(lens);
+  // 近鄰端點距離中位 → 吸附／共線容差
+  const pts: Point[] = [];
+  for (const w of refs) {
+    const e = wallSegEndpoints(w);
+    if (!e) continue;
+    pts.push(e.a, e.b);
+  }
+  const nearest: number[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    let best = Infinity;
+    for (let j = 0; j < pts.length; j++) {
+      if (i === j) continue;
+      const d = distancePx(pts[i], pts[j]);
+      if (d > 0.5 && d < best) best = d;
+    }
+    if (Number.isFinite(best) && best < 80) nearest.push(best);
+  }
+  const medGap = medianNumber(nearest);
+  const endpointTol = Math.max(
+    WALL_BUILD.endpointTol,
+    Math.min(36, medGap > 0 ? medGap * 0.85 : WALL_BUILD.endpointTol),
+  );
+  const collinearTol = Math.max(
+    WALL_BUILD.collinearTol,
+    Math.min(28, endpointTol * 0.85),
+  );
+  const minEdgePx = Math.max(
+    WALL_BUILD.minEdgePx,
+    medLen > 0 ? medLen * WALL_BUILD.minEdgeLenFactor : WALL_BUILD.minEdgePx,
+  );
+  return {
+    endpointTol,
+    collinearTol,
+    overlapMinRatio: WALL_BUILD.overlapMinRatio,
+    minEdgePx,
+  };
+}
+
+function snapPointToRefs(p: Point, refs: Point[], tol: number): Point {
+  let best: Point | null = null;
+  let bestD = tol;
+  for (const r of refs) {
+    const d = distancePx(p, r);
+    if (d <= bestD) {
+      bestD = d;
+      best = r;
+    }
+  }
+  return best ? { x: best.x, y: best.y } : { x: p.x, y: p.y };
+}
+
+function collectRefEndpoints(walls: WallSegment[]): Point[] {
+  const out: Point[] = [];
+  for (const w of walls) {
+    const e = wallSegEndpoints(w);
+    if (!e) continue;
+    out.push(e.a, e.b);
+  }
+  return out;
+}
+
 /**
  * 步驟 3：依空間多邊形邊界建立周圍牆線（單一牆種），並寫入 `spaceId`。
  * **沒有空間 → 回傳空陣列，絕不憑空建牆。**
- * 對**全部**非草稿綠框建牆（含後補的新空間）；不因已有鎖定空間而跳過未鎖空間。
- * 相鄰空間共用邊去重時保留先出現者之 spaceId。
+ * 對**全部**非草稿綠框建牆；端點吸附已鎖定／手動牆；共邊以共線重疊去重。
+ * `existingWalls` 本機對照（不上傳）。
  */
 export function wallsFromSpaceBoundaries(
   floors: FloorPolygon[],
   wallHeightM: number,
+  existingWalls: WallSegment[] = [],
 ): WallSegment[] {
   const groups = floors.filter(
     (f) => isGroupFloor(f) && !f.draft && f.points.length >= 3,
   );
   // 硬規則：無對應空間就不建立牆面
   if (groups.length === 0) return [];
+
+  const refs = existingWalls.filter(
+    (w) => !w.alignGuide && w.points.length >= 2 && isWallReferenceKeep(w),
+  );
+  const cal = calibrateWallBuild(existingWalls);
+  const refPts = collectRefEndpoints(refs);
+  const shareOpts = {
+    endpointTol: cal.endpointTol,
+    collinearTol: cal.collinearTol,
+    overlapMinRatio: cal.overlapMinRatio,
+  };
+
   const walls: WallSegment[] = [];
   for (const space of groups) {
     const pts = space.points;
     for (let i = 0; i < pts.length; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % pts.length];
-      if (distancePx(a, b) < 2) continue;
+      let a = pts[i];
+      let b = pts[(i + 1) % pts.length];
+      // 端點貼合已調／鎖定牆角點
+      a = snapPointToRefs(a, refPts, cal.endpointTol);
+      b = snapPointToRefs(b, refPts, cal.endpointTol);
+      if (distancePx(a, b) < cal.minEdgePx) continue;
+
+      // 已有參考牆覆蓋此邊 → 不重複產草稿
+      const covered = refs.some((w) => {
+        const e = wallSegEndpoints(w);
+        if (!e) return false;
+        return wallsShareEdge(a, b, e.a, e.b, shareOpts);
+      });
+      if (covered) continue;
+
       walls.push({
         id: newId(),
         kind: "interior",
@@ -944,18 +1166,16 @@ export function wallsFromSpaceBoundaries(
       });
     }
   }
-  // 相鄰空間共用邊去重（保留先寫入的 spaceId）
+  // 相鄰空間共用邊去重（端點或共線重疊；保留先寫入的 spaceId）
   const deduped: WallSegment[] = [];
   for (const w of walls) {
-    const dup = deduped.some((k) =>
-      wallEndpointsClose(
-        w.points[0],
-        w.points[1],
-        k.points[0],
-        k.points[1],
-        WALL_EDGE_DEDUP_PX,
-      ),
-    );
+    const e = wallSegEndpoints(w);
+    if (!e) continue;
+    const dup = deduped.some((k) => {
+      const ke = wallSegEndpoints(k);
+      if (!ke) return false;
+      return wallsShareEdge(e.a, e.b, ke.a, ke.b, shareOpts);
+    });
     if (!dup) deduped.push(w);
   }
   return deduped;
@@ -984,10 +1204,9 @@ export function wallCountsForArea(wall: WallSegment): boolean {
 
 /**
  * 合併「依空間建牆」結果：
- * - 保留對齊輔助線與**定案牆**（鎖定／舊確認）——不因再建牆而擋掉新空間
- * - 以新草稿取代「有 spaceId 的未定案牆」（跟隨空間邊界重建）
- * - 保留無 spaceId 的未定案牆
- * - 新邊若與已保留牆端點重合則略過（避免在鎖定牆上再疊草稿）
+ * - 保留對齊輔助線、**鎖定／定案牆**、**手動牆（無 spaceId）**
+ * - 以新草稿取代「有 spaceId 的未定案自動牆」
+ * - 新邊若與保留牆端點重合或共線重疊則略過（貼合已調牆、不疊邊）
  * - `generated` 為空時不改動
  * @returns walls 合併結果；added 實際新增草稿段數
  */
@@ -996,22 +1215,21 @@ export function mergeWallsFromSpaces(
   generated: WallSegment[],
 ): { walls: WallSegment[]; added: number } {
   if (generated.length === 0) return { walls: existing, added: 0 };
-  const keep = existing.filter(
-    (w) => w.alignGuide || isWallSettled(w) || !w.spaceId,
-  );
+  const keep = existing.filter((w) => isWallReferenceKeep(w));
+  const cal = calibrateWallBuild(existing);
+  const shareOpts = {
+    endpointTol: cal.endpointTol,
+    collinearTol: cal.collinearTol,
+    overlapMinRatio: cal.overlapMinRatio,
+  };
   const toAdd = generated.filter((g) => {
-    const a = g.points[0];
-    const b = g.points[1];
-    if (!a || !b) return false;
+    const ge = wallSegEndpoints(g);
+    if (!ge) return false;
     return !keep.some((k) => {
-      if (k.alignGuide || k.points.length < 2) return false;
-      return wallEndpointsClose(
-        a,
-        b,
-        k.points[0],
-        k.points[1],
-        WALL_EDGE_DEDUP_PX,
-      );
+      if (k.alignGuide) return false;
+      const ke = wallSegEndpoints(k);
+      if (!ke) return false;
+      return wallsShareEdge(ge.a, ge.b, ke.a, ke.b, shareOpts);
     });
   });
   return { walls: [...keep, ...toAdd], added: toAdd.length };
