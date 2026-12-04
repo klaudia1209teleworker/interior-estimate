@@ -755,6 +755,51 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             >
               重設
             </button>
+            {floorPlan && (
+              <>
+                <span
+                  className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:inline-block"
+                  aria-hidden
+                />
+                <label
+                  className="flex items-center gap-1.5 text-[11px] text-slate-700"
+                  title={floorPlan.fileName}
+                >
+                  <span className="shrink-0 font-medium text-slate-600">
+                    平面圖
+                  </span>
+                  <span className="max-w-[7rem] truncate text-slate-800 sm:max-w-[10rem]">
+                    {floorPlan.fileName}
+                  </span>
+                  {floorPlan.mimeType === "application/pdf" &&
+                  floorPlan.pageCount > 1 ? (
+                    <select
+                      className="rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px] text-slate-900 disabled:opacity-40"
+                      value={floorPlan.page}
+                      disabled={pageBusy}
+                      aria-label="切換底圖頁"
+                      onChange={(e) => void changePage(Number(e.target.value))}
+                    >
+                      {Array.from(
+                        { length: floorPlan.pageCount },
+                        (_, i) => i + 1,
+                      ).map((p) => (
+                        <option key={p} value={p}>
+                          第 {p} 頁
+                          {p === resolveBasePage(floorPlan) ? " · 基準" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-1 text-[10px] text-slate-600">
+                      {floorPlan.pageCount > 1
+                        ? `第 ${floorPlan.page} 頁`
+                        : "單頁"}
+                    </span>
+                  )}
+                </label>
+              </>
+            )}
             <span
               className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:inline-block"
               aria-hidden
@@ -968,7 +1013,6 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                       if (!hadOverlay && willOverlay) clearAlignGuides();
                       void saveFloorPlanWithLayers(next);
                     }}
-                    onChangePage={(page) => void changePage(page)}
                   />
                 )}
                 <section className="space-y-2 rounded border border-slate-200 bg-slate-50 px-2 py-2">

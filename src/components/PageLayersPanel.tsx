@@ -19,7 +19,6 @@ interface Props {
   /** 鎖定對齊或開始疊加時清除對齊輔助線 */
   onClearAlignGuides: () => void;
   onSave: (next: FloorPlanRecord) => void;
-  onChangePage: (page: number) => void;
 }
 
 export function PageLayersPanel({
@@ -32,7 +31,6 @@ export function PageLayersPanel({
   onAlignDraftChange,
   onClearAlignGuides,
   onSave,
-  onChangePage,
 }: Props) {
   if (floorPlan.mimeType !== "application/pdf" || floorPlan.pageCount <= 1) {
     return null;
@@ -97,7 +95,7 @@ export function PageLayersPanel({
     <section className="space-y-2">
       <h2 className="text-sm font-semibold text-slate-800">多頁疊合</h2>
       <p className="text-[11px] leading-relaxed text-slate-600">
-        標註綁基準頁座標系；換頁只換底圖，內容牆線留在畫板上。預設同尺寸原點對齊；可微調後鎖定。疊加他頁請用下拉選頁；疊加時保留內容牆，對齊輔助線會清除／隱藏。
+        切換底圖頁請用上方功能列。標註綁基準頁座標系；換頁只換底圖。可微調對齊後鎖定；疊加他頁時保留內容牆，對齊輔助線會清除／隱藏。
       </p>
 
       <label className="flex items-center justify-between gap-2 text-xs text-slate-700">
@@ -111,23 +109,6 @@ export function PageLayersPanel({
             (p) => (
               <option key={p} value={p}>
                 第 {p} 頁{p === 1 ? "（預設）" : ""}
-              </option>
-            ),
-          )}
-        </select>
-      </label>
-
-      <label className="flex items-center justify-between gap-2 text-xs text-slate-700">
-        <span>目前底圖頁</span>
-        <select
-          className="rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
-          value={current}
-          onChange={(e) => onChangePage(Number(e.target.value))}
-        >
-          {Array.from({ length: floorPlan.pageCount }, (_, i) => i + 1).map(
-            (p) => (
-              <option key={p} value={p}>
-                第 {p} 頁{p === basePage ? " · 基準" : ""}
               </option>
             ),
           )}
