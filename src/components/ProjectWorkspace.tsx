@@ -7,7 +7,6 @@ import {
   DEFAULT_LAYER_VISIBILITY,
   type AnnotationCanvasHandle,
   type LayerVisibility,
-  type OverlayPageImage,
 } from "@/components/AnnotationCanvas";
 import { AreaSummaryPanel } from "@/components/AreaSummaryPanel";
 import { BudgetPanel } from "@/components/BudgetPanel";
@@ -26,7 +25,6 @@ import {
   mergeWallsFromSpaces,
   resolveMetersPerPixel,
   spacesFromRecognition,
-  stripAlignGuides,
   wallsAfterSpaceDeleted,
   wallsFromSpaceBoundaries,
 } from "@/lib/area";
@@ -97,9 +95,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   const [selectedWallId, setSelectedWallId] = useState<string | null>(null);
   const [selectedFloorId, setSelectedFloorId] = useState<string | null>(null);
   const [alignMode, setAlignMode] = useState(false);
-  const [alignGuideDraw, setAlignGuideDraw] = useState(false);
   const [alignDraft, setAlignDraft] = useState<PageAlignment | null>(null);
-  const [overlayImages, setOverlayImages] = useState<OverlayPageImage[]>([]);
   const [pageBusy, setPageBusy] = useState(false);
   const autoBusyRef = useRef(false);
   const pageImageUrlRef = useRef<string | null>(null);
@@ -204,50 +200,10 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       floorPlan.pageWidth ?? 0,
       floorPlan.pageHeight ?? 0,
     );
-    // 背景備妥 PDF buffer，供換頁／疊加
+    // 背景備妥 PDF buffer，供換頁
     void floorPlan.blob.arrayBuffer().then((buf) => {
       cache.setPdfBuffer(buf);
     });
-  }, [floorPlan]);
-
-  // 載入疊加頁影像
-  useEffect(() => {
-    let cancelled = false;
-    async function loadOverlays() {
-      if (!floorPlan || floorPlan.mimeType !== "application/pdf") {
-        setOverlayImages([]);
-        return;
-      }
-      const pages = (floorPlan.overlayPages ?? []).filter(
-        (p) => p !== floorPlan.page,
-      );
-      if (pages.length === 0) {
-        setOverlayImages([]);
-        return;
-      }
-      try {
-        const cache = pageCacheRef.current;
-        const items: OverlayPageImage[] = [];
-        for (const page of pages) {
-          const rendered = await cache.ensure(page, floorPlan.blob);
-          if (cancelled) return;
-          items.push({
-            page,
-            url: rendered.url,
-            nativeWidth: rendered.width,
-            nativeHeight: rendered.height,
-            alignment: getPageAlignment(floorPlan, page),
-          });
-        }
-        if (!cancelled) setOverlayImages(items);
-      } catch {
-        if (!cancelled) setOverlayImages([]);
-      }
-    }
-    void loadOverlays();
-    return () => {
-      cancelled = true;
-    };
   }, [floorPlan]);
 
   // 基準頁變更時，鎖定座標系為該頁尺寸
@@ -287,7 +243,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
         basePage,
         coordWidth: floorPlan.coordWidth,
         coordHeight: floorPlan.coordHeight,
-        overlayPages: (floorPlan.overlayPages ?? []).filter((p) => p !== page),
+        overlayPages: [],
       };
       // 若尚無座標系，以基準頁鎖定
       if (!next.coordWidth || !next.coordHeight) {
@@ -343,10 +299,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
       setTab("meta");
       return;
     }
-    if (alignMode) {
-      setAlignMode(false);
-      setAlignGuideDraw(false);
-    }
+    if (alignMode) setAlignMode(false);
     setTool(next);
   }
 
@@ -427,11 +380,6 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
     setAutoMsg(
       "繪製空間：在圖上逐點點選（≥3 點）· 點回起點／Enter／雙擊閉合 · 之後可拉頂點、邊中點加點、Alt＋點刪點，再命名鎖定",
     );
-  }
-
-  function clearAlignGuides() {
-    if (!annotation) return;
-    void persistAnnotation(stripAlignGuides(annotation));
   }
 
   /**
@@ -856,13 +804,8 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                   imageWidth={coord?.width ?? floorPlan?.pageWidth ?? 800}
                   imageHeight={coord?.height ?? floorPlan?.pageHeight ?? 600}
                   pageAlignment={activeAlignment}
-                  overlayImages={overlayImages}
                   alignMode={alignMode}
                   onAlignDraftChange={(next) => setAlignDraft(next)}
-                  alignGuideDraw={alignGuideDraw}
-                  showAlignGuides={
-                    alignMode && (floorPlan?.overlayPages?.length ?? 0) === 0
-                  }
                   tool={canAnnotate && !alignMode ? tool : "select"}
                   annotation={annotation}
                   layerVisibility={layerVisibility}
@@ -996,22 +939,14 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                   <PageLayersPanel
                     floorPlan={floorPlan}
                     alignMode={alignMode}
-                    alignGuideDraw={alignGuideDraw}
                     alignDraft={alignDraft}
-                    onAlignModeChange={(on) => {
-                      setAlignMode(on);
-                      if (!on) setAlignGuideDraw(false);
-                    }}
-                    onAlignGuideDrawChange={setAlignGuideDraw}
+                    onAlignModeChange={setAlignMode}
                     onAlignDraftChange={setAlignDraft}
-                    onClearAlignGuides={clearAlignGuides}
                     onSave={(next) => {
-                      const hadOverlay =
-                        (floorPlan.overlayPages?.length ?? 0) > 0;
-                      const willOverlay =
-                        (next.overlayPages?.length ?? 0) > 0;
-                      if (!hadOverlay && willOverlay) clearAlignGuides();
-                      void saveFloorPlanWithLayers(next);
+                      void saveFloorPlanWithLayers({
+                        ...next,
+                        overlayPages: [],
+                      });
                     }}
                   />
                 )}

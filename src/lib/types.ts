@@ -75,8 +75,7 @@ export interface WallSegment {
    */
   locked?: boolean;
   /**
-   * 對齊輔助線（僅對齊微調用，非內容牆）。
-   * 疊加他頁或對齊完成後應隱藏／清除；不計入面積。
+   * @deprecated 對齊輔助線（舊疊加流程）；已不再新增，面積計算仍排除。
    * 未設或 false＝內容標註（單一牆種；kind 欄位僅相容舊資料）。
    */
   alignGuide?: boolean;
@@ -147,7 +146,9 @@ export interface FloorPlanRecord {
   coordWidth?: number;
   /** 標註座標系高（px） */
   coordHeight?: number;
-  /** 與目前頁一併半透明疊加的其他頁碼（1-based，不含目前頁） */
+  /**
+   * @deprecated 已移除「疊加顯示其他頁」；相容舊資料，讀寫時應視為空。
+   */
   overlayPages?: number[];
   /**
    * 各頁相對標註座標系的對齊（原點對齊為預設 offset0／scale1）。

@@ -1,5 +1,5 @@
 /**
- * PDF 多頁渲染快取（記憶體）：換頁／疊加共用，不改標註座標。
+ * PDF 多頁渲染快取（記憶體）：換頁共用，不改標註座標。
  */
 import { loadPdfDocument, renderPdfPageToBlob } from "./pdf";
 

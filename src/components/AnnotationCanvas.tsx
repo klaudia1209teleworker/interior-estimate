@@ -1804,11 +1804,9 @@ export const AnnotationCanvas = forwardRef<AnnotationCanvasHandle, Props>(
           }}
         />
         <div className="pointer-events-none absolute bottom-3 left-3 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-900 shadow-sm">
-          {alignMode && alignGuideDraw
-            ? "對齊輔助線：點選加點 · 雙擊／Enter 完成 · 鎖定對齊或疊加他頁後會清除"
-            : alignMode
-              ? "對齊模式：拖曳平移底圖 · 滾輪縮放底圖 · 完成後請按「鎖定對齊」"
-              : spacePan
+          {alignMode
+            ? "對齊模式：拖曳平移底圖 · 滾輪縮放底圖 · 完成後請按「鎖定對齊」"
+            : spacePan
                 ? "平移中：按住 Space 拖曳 · 放開恢復原工具"
                 : tool === "select"
                   ? "選取：未鎖牆可拖／拉端點；綠空間拉頂點、邊中點加點、Alt＋點刪點 · Delete 刪未鎖項 · Space＋拖曳平移"

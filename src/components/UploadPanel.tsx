@@ -126,7 +126,7 @@ export function UploadPanel({ projectId, floorPlan, onSaved }: Props) {
       {(pdfPages || floorPlan?.pageCount) &&
         (pdfPages ?? floorPlan?.pageCount ?? 0) > 1 && (
           <p className="text-[11px] text-slate-600">
-            多頁控制請見下方「多頁疊合」：換頁共用標註、可疊加與鎖定對齊。
+            多頁請用上方功能列切換底圖頁；基準頁／對齊見「底圖／面積」。
           </p>
         )}
 
