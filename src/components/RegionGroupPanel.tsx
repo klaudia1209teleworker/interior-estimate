@@ -29,11 +29,11 @@ export function RegionGroupPanel({
     <section className="space-y-2">
       <h2 className="text-sm font-semibold text-slate-800">空間（綠框）</h2>
       <p className="text-[11px] text-slate-600">
-        請用右側底部「＋空間」手動新增；可命名。鎖定後才計入地板面積。紫框為圖片辨識區，不計地板。
+        請用「＋空間」在圖上逐點繪任意多邊形；可拉頂點、邊中點加點。命名並鎖定後才計地板。紫框為辨識區，不計地板。
       </p>
       {groups.length === 0 ? (
         <p className="text-[11px] text-slate-500">
-          尚無空間。請用「＋空間」於圖心新增綠框後再調整。
+          尚無空間。請用「＋空間」逐點繪製後閉合。
         </p>
       ) : (
         <ul className="space-y-1.5">

@@ -363,7 +363,7 @@ export function translatePolygon(points: Point[], dx: number, dy: number): Point
   return points.map((pt) => ({ x: pt.x + dx, y: pt.y + dy }));
 }
 
-/** 拉動單一邊：近似軸對齊時只沿法向移動兩端點 */
+/** 拉動單一邊：近似軸對齊時只沿法向移動兩端點（紫辨識區等） */
 export function movePolygonEdge(
   points: Point[],
   edgeIndex: number,
@@ -390,6 +390,29 @@ export function movePolygonEdge(
     next[i1] = { x: b.x + dx, y: b.y + dy };
   }
   return next;
+}
+
+/** 在邊 index→index+1 之間插入頂點（任意多邊形增點） */
+export function insertPolygonVertex(
+  points: Point[],
+  edgeIndex: number,
+  point: Point,
+): Point[] {
+  const n = points.length;
+  if (n < 2 || edgeIndex < 0 || edgeIndex >= n) return points;
+  const next = points.map((pt) => ({ ...pt }));
+  next.splice(edgeIndex + 1, 0, { x: point.x, y: point.y });
+  return next;
+}
+
+/** 刪除多邊形頂點；少於 3 點時回傳原陣列 */
+export function removePolygonVertex(
+  points: Point[],
+  index: number,
+): Point[] {
+  if (points.length <= 3) return points;
+  if (index < 0 || index >= points.length) return points;
+  return points.filter((_, i) => i !== index);
 }
 
 /** 避免拉成退化多邊形（面積過小或邊過短） */

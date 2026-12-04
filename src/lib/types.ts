@@ -75,12 +75,13 @@ export interface WallSegment {
 /**
  * 框種類：
  * - recognition（紫）＝圖片辨識區域；鎖定後才作為後續辨識範圍
- * - group（綠）＝空間；以「＋空間」手動繪製／命名；鎖定後才計地板
+ * - group（綠）＝空間；「＋空間」逐點任意多邊形（≥3 頂點，舊四點相容）；鎖定後才計地板
  */
 export type FloorPolygonKind = "recognition" | "group";
 
 export interface FloorPolygon {
   id: string;
+  /** 多邊形頂點（影像座標）；空間支援任意 N≥3 */
   points: Point[];
   draft?: boolean;
   label?: string;
