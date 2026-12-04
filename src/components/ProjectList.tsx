@@ -12,17 +12,25 @@ export function ProjectList() {
 
   useEffect(() => {
     let cancelled = false;
-    listProjects().then((rows) => {
-      if (!cancelled) setProjects(rows);
-    });
+    listProjects()
+      .then((rows) => {
+        if (!cancelled) setProjects(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setProjects([]);
+      });
     return () => {
       cancelled = true;
     };
   }, []);
 
   async function refresh() {
-    const rows = await listProjects();
-    setProjects(rows);
+    try {
+      const rows = await listProjects();
+      setProjects(rows);
+    } catch {
+      setProjects([]);
+    }
   }
 
   return (

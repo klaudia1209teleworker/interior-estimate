@@ -1473,10 +1473,11 @@ export function computeAreaSummary(
   } else if (planOrScale) {
     mPerPx = resolveMetersPerPixel(planOrScale);
   }
-  const contentWalls = annotation.walls.filter((w) => !w.alignGuide);
+  // 勿命名為 contentWalls：會遮蔽同檔 export function contentWalls（曾導致白屏）
+  const contentOnly = annotation.walls.filter((w) => !w.alignGuide);
   const walls = includeDraft
-    ? contentWalls
-    : contentWalls.filter((w) => wallCountsForArea(w));
+    ? contentOnly
+    : contentOnly.filter((w) => wallCountsForArea(w));
   const floors = includeDraft
     ? annotation.floors
     : annotation.floors.filter((f) => !f.draft);

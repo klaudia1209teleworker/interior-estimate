@@ -155,10 +155,15 @@ export function useProjectWorkspace(projectId: string) {
     await saveAnnotation(next);
   }, []);
 
-  const areaSummary: AreaSummary | null =
-    annotation && floorPlan
-      ? computeAreaSummary(annotation, floorPlan, false)
-      : null;
+  let areaSummary: AreaSummary | null = null;
+  if (annotation && floorPlan) {
+    try {
+      areaSummary = computeAreaSummary(annotation, floorPlan, false);
+    } catch (e) {
+      // 避免面積計算拋錯導致整頁白屏；左側畫布與右側其他分頁仍可運作
+      console.error("computeAreaSummary failed", e);
+    }
+  }
 
   return {
     project,

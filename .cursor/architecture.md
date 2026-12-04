@@ -1,6 +1,6 @@
 # 架構草案
 
-最後更新：2026-12-04（Asia/Taipei；精簡底圖對齊鈕）
+最後更新：2026-12-04（Asia/Taipei；白屏防護／allowedDevOrigins）
 
 ## 圖面三步流程
 
@@ -73,6 +73,8 @@
 ## 技術棧
 
 Next.js App Router + React 19 + Tailwind 4 + Dexie + pdfjs-dist。
+- 開發：`next.config` 設 `allowedDevOrigins`（含 `127.0.0.1` 與區網 IPv4），避免非 `localhost` 開頁被擋 `/_next/hmr` 而白屏。
+- 面積彙總：`computeAreaSummary` 於 hook 內 try/catch，計算拋錯不拖垮整頁；專案路由有 `error.tsx`。
 
 ## 安全
 
